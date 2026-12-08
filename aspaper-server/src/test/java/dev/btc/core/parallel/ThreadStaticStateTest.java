@@ -1,6 +1,7 @@
 package dev.btc.core.parallel;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -16,6 +17,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import io.papermc.paper.event.block.BlockLockCheckEvent;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Rotations;
 import net.minecraft.server.Bootstrap;
@@ -24,6 +26,8 @@ import net.minecraft.world.item.BucketItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.levelgen.structure.structures.StrongholdPieces;
 import net.minecraft.world.level.storage.CommandStorage;
+import net.minecraft.world.phys.Vec3;
+import org.bukkit.craftbukkit.event.CraftEventFactory;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -141,6 +145,50 @@ class ThreadStaticStateTest {
         namespaces.setAccessible(true);
         Object map = namespaces.get(new CommandStorage(null)); // the storage is only touched once a namespace is read
         assertTrue(map instanceof ConcurrentMap, "namespaces is a " + map.getClass().getName());
+    }
+
+    @Test
+    void a_chest_lock_notification_left_by_one_thread_is_never_sent_by_another_thread() throws Exception {
+        Field slot = CraftEventFactory.class.getDeclaredField("LAST_BLOCK_LOCK_CHECK_EVENT");
+        BlockLockCheckEvent leftByA = mock(BlockLockCheckEvent.class);
+
+        // Thread A was denied by a lock and has not yet reached sendChestLockedNotifications; thread B opens its own chest.
+        boolean notifiedForB = betweenTwoThreads(
+            () -> write(slot, leftByA),
+            () -> CraftEventFactory.sendChestLockedNotifications(Vec3.ZERO)
+        ).second();
+
+        assertFalse(notifiedForB, "thread B sent the lock notification of thread A (wrong player, wrong chest)");
+    }
+
+    @Test
+    void a_chest_lock_notification_is_consumed_once_by_the_thread_that_left_it() throws Exception {
+        Field slot = CraftEventFactory.class.getDeclaredField("LAST_BLOCK_LOCK_CHECK_EVENT");
+        BlockLockCheckEvent mine = mock(BlockLockCheckEvent.class);
+
+        var result = betweenTwoThreads(
+            () -> write(slot, mine),
+            () -> CraftEventFactory.sendChestLockedNotifications(Vec3.ZERO),
+            () -> {
+                boolean first = CraftEventFactory.sendChestLockedNotifications(Vec3.ZERO);
+                return first && !CraftEventFactory.sendChestLockedNotifications(Vec3.ZERO);
+            }
+        );
+
+        assertTrue(result.third(), "thread A lost its notification, or sent it twice");
+    }
+
+    @Test
+    void the_command_storage_contents_of_a_namespace_are_safe_to_fill_from_every_world_thread() throws Exception {
+        Class<?> container = Class.forName("net.minecraft.world.level.storage.CommandStorage$Container");
+        var constructor = container.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        Field storage = container.getDeclaredField("storage");
+        storage.setAccessible(true);
+
+        // Container.put mutates this map from /data modify on any world thread: a HashMap loses entries when resized concurrently.
+        Object map = storage.get(constructor.newInstance());
+        assertTrue(map instanceof ConcurrentMap, "storage is a " + map.getClass().getName());
     }
 
     // --- plumbing -------------------------------------------------------------------------------------
