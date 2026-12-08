@@ -1,0 +1,202 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Tue, 8 Dec 2026 17:13:11 +0100
+Subject: [PATCH] BTC-CORE hooks: statics that pass a value down a call are per
+ thread under parallel world ticking
+
+
+diff --git a/net/minecraft/core/Rotations.java b/net/minecraft/core/Rotations.java
+index 0d5805a9002854ea2666ef3bc792e61f016ffd34..f2e64738246890726754b3bddee2329be10b49a8 100644
+--- a/net/minecraft/core/Rotations.java
++++ b/net/minecraft/core/Rotations.java
+@@ -27,17 +27,17 @@ public record Rotations(float x, float y, float z) {
+         }
+     };
+     // Paper start - add internal method for skipping validation for plugins using userdev
+-    private static boolean SKIP_VALIDATION = false;
++    private static final ThreadLocal<Boolean> SKIP_VALIDATION = ThreadLocal.withInitial(() -> false); // BTCCore - pwt-thread-local: a plugin thread skipping validation must not switch it off for a world thread
+     public static Rotations createWithoutValidityChecks(float x, float y, float z) {
+-        SKIP_VALIDATION = true;
++        SKIP_VALIDATION.set(true); // BTCCore - pwt-thread-local
+         Rotations rotations = new Rotations(x, y, z);
+-        SKIP_VALIDATION = false;
++        SKIP_VALIDATION.set(false); // BTCCore - pwt-thread-local
+         return rotations;
+     }
+     // Paper end - add internal method for skipping validation for plugins using userdev
+ 
+     public Rotations {
+-        if (!SKIP_VALIDATION) { // Paper - add internal method for skipping validation for plugins using userdev
++        if (!SKIP_VALIDATION.get()) { // BTCCore - pwt-thread-local // Paper - add internal method for skipping validation for plugins using userdev
+         x = !Float.isInfinite(x) && !Float.isNaN(x) ? x % 360.0F : 0.0F;
+         y = !Float.isInfinite(y) && !Float.isNaN(y) ? y % 360.0F : 0.0F;
+         z = !Float.isInfinite(z) && !Float.isNaN(z) ? z % 360.0F : 0.0F;
+diff --git a/net/minecraft/world/item/BucketItem.java b/net/minecraft/world/item/BucketItem.java
+index 3bc24a581404fee042f9be29595ade92b7b29c0c..691944a3622bf4d1ec37edbf404376cabda5ed16 100644
+--- a/net/minecraft/world/item/BucketItem.java
++++ b/net/minecraft/world/item/BucketItem.java
+@@ -34,7 +34,7 @@ import net.minecraft.world.phys.HitResult;
+ import org.jspecify.annotations.Nullable;
+ 
+ public class BucketItem extends Item implements DispensibleContainerItem {
+-    private static @Nullable ItemStack itemLeftInHandAfterPlayerBucketEmptyEvent = null; // Paper - Fix PlayerBucketEmptyEvent result itemstack
++    private static final ThreadLocal<@Nullable ItemStack> itemLeftInHandAfterPlayerBucketEmptyEvent = new ThreadLocal<>(); // Paper - Fix PlayerBucketEmptyEvent result itemstack // BTCCore - pwt-thread-local: one slot per world thread
+     protected final Fluid content;
+ 
+     public BucketItem(final Fluid content, final Item.Properties properties) {
+@@ -111,9 +111,9 @@ public class BucketItem extends Item implements DispensibleContainerItem {
+ 
+     public static ItemStack getEmptySuccessItem(final ItemStack itemStack, final Player player) {
+         // Paper start - Fix PlayerBucketEmptyEvent result itemstack
+-        if (itemLeftInHandAfterPlayerBucketEmptyEvent != null) {
+-            ItemStack itemInHand = itemLeftInHandAfterPlayerBucketEmptyEvent;
+-            itemLeftInHandAfterPlayerBucketEmptyEvent = null;
++        if (itemLeftInHandAfterPlayerBucketEmptyEvent.get() != null) { // BTCCore - pwt-thread-local
++            ItemStack itemInHand = itemLeftInHandAfterPlayerBucketEmptyEvent.get(); // BTCCore - pwt-thread-local
++            itemLeftInHandAfterPlayerBucketEmptyEvent.remove(); // BTCCore - pwt-thread-local
+             return itemInHand;
+         }
+         // Paper end - Fix PlayerBucketEmptyEvent result itemstack
+@@ -150,7 +150,7 @@ public class BucketItem extends Item implements DispensibleContainerItem {
+                         player.containerMenu.sendAllDataToRemote(); // SPIGOT-4541
+                         return false;
+                     }
+-                    itemLeftInHandAfterPlayerBucketEmptyEvent = event.getItemStack() != null ? event.getItemStack().equals(org.bukkit.inventory.ItemStack.of(org.bukkit.Material.BUCKET)) ? null : org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(event.getItemStack()) : ItemStack.EMPTY; // Paper - Fix PlayerBucketEmptyEvent result itemstack
++                    itemLeftInHandAfterPlayerBucketEmptyEvent.set(event.getItemStack() != null ? event.getItemStack().equals(org.bukkit.inventory.ItemStack.of(org.bukkit.Material.BUCKET)) ? null : org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(event.getItemStack()) : ItemStack.EMPTY); // Paper - Fix PlayerBucketEmptyEvent result itemstack // BTCCore - pwt-thread-local
+                 }
+                 // CraftBukkit end
+                 if (level.environmentAttributes().getValue(EnvironmentAttributes.WATER_EVAPORATES, pos) && this.content.is(FluidTags.WATER)) {
+@@ -177,7 +177,7 @@ public class BucketItem extends Item implements DispensibleContainerItem {
+ 
+                     if (!level.setBlock(pos, this.content.defaultFluidState().createLegacyBlock(), Block.UPDATE_ALL_IMMEDIATE)
+                         && !blockState.getFluidState().isSource()) {
+-                        itemLeftInHandAfterPlayerBucketEmptyEvent = null; // Paper - Fix PlayerBucketEmptyEvent result itemstack
++                        itemLeftInHandAfterPlayerBucketEmptyEvent.remove(); // Paper - Fix PlayerBucketEmptyEvent result itemstack // BTCCore - pwt-thread-local
+                         return false;
+                     }
+ 
+diff --git a/net/minecraft/world/level/levelgen/structure/structures/StrongholdPieces.java b/net/minecraft/world/level/levelgen/structure/structures/StrongholdPieces.java
+index db024371e565bfa1047590903d2c01c19f95821d..d4b76d1b2625e5c300cd2caf8270bd1a91de896f 100644
+--- a/net/minecraft/world/level/levelgen/structure/structures/StrongholdPieces.java
++++ b/net/minecraft/world/level/levelgen/structure/structures/StrongholdPieces.java
+@@ -43,7 +43,8 @@ public class StrongholdPieces {
+     private static final int LOWEST_Y_POSITION = 10;
+     private static final boolean CHECK_AIR = true;
+     public static final int MAGIC_START_Y = 64;
+-    private static final StrongholdPieces.PieceWeight[] STRONGHOLD_PIECE_WEIGHTS = new StrongholdPieces.PieceWeight[]{
++    // BTCCore - pwt-thread-local: a fresh table per generation, its placeCount counters are mutated while a stronghold grows
++    private static StrongholdPieces.PieceWeight[] createPieceWeights() { return new StrongholdPieces.PieceWeight[]{
+         new StrongholdPieces.PieceWeight(StrongholdPieces.Straight.class, 40, 0),
+         new StrongholdPieces.PieceWeight(StrongholdPieces.PrisonHall.class, 5, 5),
+         new StrongholdPieces.PieceWeight(StrongholdPieces.LeftTurn.class, 20, 0),
+@@ -65,33 +66,35 @@ public class StrongholdPieces {
+                 return super.doPlace(depth) && depth > 5;
+             }
+         }
+-    };
+-    private static List<StrongholdPieces.PieceWeight> currentPieces;
+-    private static @Nullable Class<? extends StrongholdPieces.StrongholdPiece> imposedPiece;
+-    private static int totalWeight;
++    }; }
++    // BTCCore start - pwt-thread-local: structure generation runs on a worker thread per chunk, each keeps its own table
++    private static final ThreadLocal<List<StrongholdPieces.PieceWeight>> currentPieces = new ThreadLocal<>();
++    private static final ThreadLocal<@Nullable Class<? extends StrongholdPieces.StrongholdPiece>> imposedPiece = new ThreadLocal<>();
++    private static final ThreadLocal<Integer> totalWeight = ThreadLocal.withInitial(() -> 0);
++    // BTCCore end - pwt-thread-local
+     private static final StrongholdPieces.SmoothStoneSelector SMOOTH_STONE_SELECTOR = new StrongholdPieces.SmoothStoneSelector();
+ 
+     public static void resetPieces() {
+-        currentPieces = Lists.newArrayList();
++        currentPieces.set(Lists.newArrayList()); // BTCCore - pwt-thread-local
+ 
+-        for (StrongholdPieces.PieceWeight piece : STRONGHOLD_PIECE_WEIGHTS) {
++        for (StrongholdPieces.PieceWeight piece : createPieceWeights()) { // BTCCore - pwt-thread-local
+             piece.placeCount = 0;
+-            currentPieces.add(piece);
++            currentPieces.get().add(piece); // BTCCore - pwt-thread-local
+         }
+ 
+-        imposedPiece = null;
++        imposedPiece.remove(); // BTCCore - pwt-thread-local
+     }
+ 
+     private static boolean updatePieceWeight() {
+         boolean hasAnyPieces = false;
+-        totalWeight = 0;
++        totalWeight.set(0); // BTCCore - pwt-thread-local
+ 
+-        for (StrongholdPieces.PieceWeight piece : currentPieces) {
++        for (StrongholdPieces.PieceWeight piece : currentPieces.get()) { // BTCCore - pwt-thread-local
+             if (piece.maxPlaceCount > 0 && piece.placeCount < piece.maxPlaceCount) {
+                 hasAnyPieces = true;
+             }
+ 
+-            totalWeight = totalWeight + piece.weight;
++            totalWeight.set(totalWeight.get() + piece.weight); // BTCCore - pwt-thread-local
+         }
+ 
+         return hasAnyPieces;
+@@ -149,9 +152,9 @@ public class StrongholdPieces {
+             return null;
+         }
+ 
+-        if (imposedPiece != null) {
+-            StrongholdPieces.StrongholdPiece strongholdPiece = findAndCreatePieceFactory(imposedPiece, builder, random, footX, footY, footZ, direction, depth);
+-            imposedPiece = null;
++        if (imposedPiece.get() != null) { // BTCCore - pwt-thread-local
++            StrongholdPieces.StrongholdPiece strongholdPiece = findAndCreatePieceFactory(imposedPiece.get(), builder, random, footX, footY, footZ, direction, depth);
++            imposedPiece.remove(); // BTCCore - pwt-thread-local
+             if (strongholdPiece != null) {
+                 return strongholdPiece;
+             }
+@@ -161,9 +164,9 @@ public class StrongholdPieces {
+ 
+         while (numAttempts < 5) {
+             numAttempts++;
+-            int weightSelection = random.nextInt(totalWeight);
++            int weightSelection = random.nextInt(totalWeight.get()); // BTCCore - pwt-thread-local
+ 
+-            for (StrongholdPieces.PieceWeight piece : currentPieces) {
++            for (StrongholdPieces.PieceWeight piece : currentPieces.get()) { // BTCCore - pwt-thread-local
+                 weightSelection -= piece.weight;
+                 if (weightSelection < 0) {
+                     if (!piece.doPlace(depth) || piece == startPiece.previousPiece) {
+@@ -177,7 +180,7 @@ public class StrongholdPieces {
+                         piece.placeCount++;
+                         startPiece.previousPiece = piece;
+                         if (!piece.isValid()) {
+-                            currentPieces.remove(piece);
++                            currentPieces.get().remove(piece); // BTCCore - pwt-thread-local
+                         }
+ 
+                         return strongholdPiece;
+@@ -1247,7 +1250,7 @@ public class StrongholdPieces {
+         @Override
+         public void addChildren(final StructurePiece startPiece, final StructurePiecesBuilder builder, final RandomSource random) {
+             if (this.isSource) {
+-                StrongholdPieces.imposedPiece = StrongholdPieces.FiveCrossing.class;
++                StrongholdPieces.imposedPiece.set(StrongholdPieces.FiveCrossing.class); // BTCCore - pwt-thread-local
+             }
+ 
+             this.generateSmallDoorChildForward((StrongholdPieces.StartPiece)startPiece, builder, random, 1, 1);
+diff --git a/net/minecraft/world/level/storage/CommandStorage.java b/net/minecraft/world/level/storage/CommandStorage.java
+index c99b9001cefdf6992dfcbe90294f697fe3b2eb64..0ea1d1cf1189653fdbd2565b19eaa0ce796b8827 100644
+--- a/net/minecraft/world/level/storage/CommandStorage.java
++++ b/net/minecraft/world/level/storage/CommandStorage.java
+@@ -4,6 +4,7 @@ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.codecs.RecordCodecBuilder;
+ import java.util.HashMap;
+ import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
+ import java.util.stream.Stream;
+ import net.minecraft.nbt.CompoundTag;
+ import net.minecraft.resources.Identifier;
+@@ -15,7 +16,7 @@ import org.jspecify.annotations.Nullable;
+ 
+ public class CommandStorage {
+     private static final String COMMAND_STORAGE = "command_storage";
+-    private final Map<String, CommandStorage.Container> namespaces = new HashMap<>();
++    private final Map<String, CommandStorage.Container> namespaces = new ConcurrentHashMap<>(); // BTCCore - pwt-thread-local: read by the thread of each world (loot tables, components)
+     private final SavedDataStorage savedDataStorage;
+ 
+     public CommandStorage(final SavedDataStorage savedDataStorage) {
