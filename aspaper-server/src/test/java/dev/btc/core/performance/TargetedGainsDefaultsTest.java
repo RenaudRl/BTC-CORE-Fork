@@ -40,6 +40,7 @@ class TargetedGainsDefaultsTest {
         Map.entry("performance.network.skip-empty-entity-moves", () -> BTCCoreConfig.networkSkipEmptyEntityMoves),
         Map.entry("performance.network.spread-latency-updates", () -> BTCCoreConfig.networkSpreadLatencyUpdates),
         Map.entry("performance.network.filter-entity-motion.enabled", () -> BTCCoreConfig.networkFilterEntityMotion),
+        Map.entry("performance.join-chunk-ticket.enabled", () -> BTCCoreConfig.joinChunkTicketEnabled),
         Map.entry("performance.raytrace-culling.enabled", () -> BTCCoreConfig.raytraceCullingEnabled),
         Map.entry("world.entity-census.enabled", () -> BTCCoreConfig.worldEntityCensusEnabled),
         Map.entry("performance.sleeping-block-entities.enabled", () -> BTCCoreConfig.sleepingBlockEntitiesEnabled),
