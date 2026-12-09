@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 9 Dec 2026 03:23:32 +0100
+Subject: [PATCH] BTC-CORE hooks: the random of the Bukkit item factory is
+ thread-local
+
+Plugins on any thread enchant items through the one factory; LegacyRandomSource throws on concurrent use. Idea of Luminol paper-patch 0003 (GPL-3.0), Luminol-Custom-Archived dev/26.2 38a6a1af58b478f7507d8c5b8a2884eee9859fcb.
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/inventory/CraftItemFactory.java b/src/main/java/org/bukkit/craftbukkit/inventory/CraftItemFactory.java
+index 01271bd7484f75664ac14bc10ad7abc78fa88b8c..4497b8e234087d29f59c685d8f246f3b83b30ef5 100644
+--- a/src/main/java/org/bukkit/craftbukkit/inventory/CraftItemFactory.java
++++ b/src/main/java/org/bukkit/craftbukkit/inventory/CraftItemFactory.java
+@@ -40,7 +40,7 @@ import org.bukkit.inventory.meta.ItemMeta;
+ public final class CraftItemFactory implements ItemFactory {
+     static final Color DEFAULT_LEATHER_COLOR = Color.fromRGB(0xA06540);
+     private static final CraftItemFactory instance;
+-    private static final RandomSource randomSource = RandomSource.create();
++    private static final RandomSource randomSource = dev.btc.core.parallel.ThreadLocalRandomSource.INSTANCE; // BTCCore - thread-local-random-sources: plugins on any thread enchant items through the one factory (Luminol 0004)
+ 
+     static {
+         instance = new CraftItemFactory();
