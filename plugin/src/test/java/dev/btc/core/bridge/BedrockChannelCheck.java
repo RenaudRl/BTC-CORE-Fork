@@ -8,6 +8,7 @@ package dev.btc.core.bridge;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -115,12 +116,22 @@ public final class BedrockChannelCheck {
     final Path folder = Files.createTempDirectory("btc-bedrock-key");
     try {
       check(BedrockChannel.readKey(folder, logger) == null, "a missing key file closes the channel");
-      Files.writeString(folder.resolve(BedrockChannel.KEY_FILE), Base64.getEncoder().encodeToString(new byte[16]));
+      writeKey(folder, Base64.getEncoder().encodeToString(new byte[16]));
       check(BedrockChannel.readKey(folder, logger) == null, "a key shorter than 32 bytes closes the channel");
-      Files.writeString(folder.resolve(BedrockChannel.KEY_FILE), Base64.getEncoder().encodeToString(SECRET) + "\n");
+      writeKey(folder, Base64.getEncoder().encodeToString(SECRET) + "\n");
       final BedrockFrame read = BedrockChannel.readKey(folder, logger);
       check(read != null && Arrays.equals(VECTOR, read.sealToast(TARGET, 1_765_000_000_000L,
           0x0123456789ABCDEFL, "Bienvenue", "Toast BTC é")), "a valid key file seals the pinned vector");
+
+      // POSIX modes are injected so the check also runs on Windows (where the real check is skipped).
+      for (final String loose : List.of("rw-r-----", "rw-rw----", "rw----r--", "rwxr-xr-x")) {
+        check(BedrockChannel.readKey(folder, logger, file -> PosixFilePermissions.fromString(loose)) == null,
+            "a key readable by group or others (" + loose + ") closes the channel");
+      }
+      check(BedrockChannel.readKey(folder, logger, file -> PosixFilePermissions.fromString("rw-------")) != null,
+          "a key with mode 600 opens the channel");
+      check(BedrockChannel.readKey(folder, logger, file -> null) != null,
+          "no POSIX view (Windows): the mode is not checked");
     } finally {
       try (var files = Files.list(folder)) {
         for (final Path file : files.toList()) {
@@ -128,6 +139,15 @@ public final class BedrockChannelCheck {
         }
       }
       Files.delete(folder);
+    }
+  }
+
+  /** Writes the key as an operator should: mode 600 where the file system has POSIX modes. */
+  private static void writeKey(final Path folder, final String content) throws IOException {
+    final Path file = folder.resolve(BedrockChannel.KEY_FILE);
+    Files.writeString(file, content);
+    if (Files.getFileAttributeView(file, java.nio.file.attribute.PosixFileAttributeView.class) != null) {
+      Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
     }
   }
 
