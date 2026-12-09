@@ -216,6 +216,9 @@ public final class BTCCoreConfig {
     // Chunk load guards: game actions that must not load a chunk on the tick thread, off by default
     public static boolean chunkLoadGuardZombieReinforcements = false;
     public static boolean chunkLoadGuardPhantomSpawns = false;
+    public static boolean chunkLoadGuardProjectiles = false;
+    public static int chunkLoadGuardProjectilesPerTick = 10;
+    public static int chunkLoadGuardProjectilesPerProjectile = 10;
     public static List<String> networkFilterEntityMotionAlwaysSend = List.of(
         "minecraft:eye_of_ender", "minecraft:squid", "minecraft:glow_squid", "minecraft:shulker_bullet", "minecraft:fishing_bobber");
 
@@ -1088,6 +1091,9 @@ public final class BTCCoreConfig {
 
         chunkLoadGuardZombieReinforcements = getBoolean("performance.chunk-load-guards.zombie-reinforcements", false);
         chunkLoadGuardPhantomSpawns = getBoolean("performance.chunk-load-guards.phantom-spawns", false);
+        chunkLoadGuardProjectiles = getBoolean("performance.chunk-load-guards.projectiles.enabled", false);
+        chunkLoadGuardProjectilesPerTick = Math.max(0, getInt("performance.chunk-load-guards.projectiles.max-per-tick", chunkLoadGuardProjectilesPerTick));
+        chunkLoadGuardProjectilesPerProjectile = Math.max(0, getInt("performance.chunk-load-guards.projectiles.max-per-projectile", chunkLoadGuardProjectilesPerProjectile));
 
         networkLazyNonFlushPackets = getBoolean("performance.network.lazy-non-flush-packets", false);
         networkFastVarInt = getBoolean("performance.network.fast-varint", false);

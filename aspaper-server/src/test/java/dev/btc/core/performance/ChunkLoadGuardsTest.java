@@ -28,6 +28,9 @@ class ChunkLoadGuardsTest {
 
     private boolean savedZombies;
     private boolean savedPhantoms;
+    private boolean savedProjectiles;
+    private int savedPerTick;
+    private int savedPerProjectile;
 
     @BeforeAll
     static void bootstrapRegistries() {
@@ -39,12 +42,18 @@ class ChunkLoadGuardsTest {
     void save() {
         savedZombies = BTCCoreConfig.chunkLoadGuardZombieReinforcements;
         savedPhantoms = BTCCoreConfig.chunkLoadGuardPhantomSpawns;
+        savedProjectiles = BTCCoreConfig.chunkLoadGuardProjectiles;
+        savedPerTick = BTCCoreConfig.chunkLoadGuardProjectilesPerTick;
+        savedPerProjectile = BTCCoreConfig.chunkLoadGuardProjectilesPerProjectile;
     }
 
     @AfterEach
     void restore() {
         BTCCoreConfig.chunkLoadGuardZombieReinforcements = savedZombies;
         BTCCoreConfig.chunkLoadGuardPhantomSpawns = savedPhantoms;
+        BTCCoreConfig.chunkLoadGuardProjectiles = savedProjectiles;
+        BTCCoreConfig.chunkLoadGuardProjectilesPerTick = savedPerTick;
+        BTCCoreConfig.chunkLoadGuardProjectilesPerProjectile = savedPerProjectile;
     }
 
     @Test
@@ -63,6 +72,37 @@ class ChunkLoadGuardsTest {
         assertNull(ChunkLoadGuards.phantomSpawnState(level, pos));
         when(level.getBlockStateIfLoaded(pos)).thenReturn(stone);
         assertSame(stone, ChunkLoadGuards.phantomSpawnState(level, pos));
+    }
+
+    @Test
+    void projectiles_off_every_move_goes_ahead_untouched() {
+        BTCCoreConfig.chunkLoadGuardProjectiles = false;
+        Level level = mock(Level.class);
+
+        assertSame(ChunkLoadGuards.Entry.GO, ChunkLoadGuards.projectileEntry(level, new ChunkLoadGuards.Budget(), 99, 0, 0, 5, 5));
+        verifyNoInteractions(level);
+    }
+
+    @Test
+    void projectiles_on_a_world_grants_a_few_loads_per_tick_and_a_projectile_a_few_in_its_life() {
+        BTCCoreConfig.chunkLoadGuardProjectiles = true;
+        BTCCoreConfig.chunkLoadGuardProjectilesPerTick = 2;
+        BTCCoreConfig.chunkLoadGuardProjectilesPerProjectile = 3;
+        Level level = mock(Level.class);
+        ChunkLoadGuards.Budget budget = new ChunkLoadGuards.Budget();
+        when(level.getGameTime()).thenReturn(100L);
+
+        assertSame(ChunkLoadGuards.Entry.GO, ChunkLoadGuards.projectileEntry(level, budget, 0, 0, 0, 0, 0), "same chunk, nothing to load");
+        when(level.getChunkIfLoadedImmediately(1, 1)).thenReturn(mock(ChunkAccess.class));
+        assertSame(ChunkLoadGuards.Entry.GO, ChunkLoadGuards.projectileEntry(level, budget, 0, 0, 0, 1, 1), "loaded chunk, nothing to load");
+
+        assertSame(ChunkLoadGuards.Entry.GO, ChunkLoadGuards.projectileEntry(level, budget, 0, 0, 0, 2, 2));
+        assertSame(ChunkLoadGuards.Entry.GO, ChunkLoadGuards.projectileEntry(level, budget, 0, 0, 0, 3, 3));
+        assertSame(ChunkLoadGuards.Entry.REFUSED, ChunkLoadGuards.projectileEntry(level, budget, 0, 0, 0, 4, 4), "the world spent its two loads");
+
+        when(level.getGameTime()).thenReturn(101L);
+        assertSame(ChunkLoadGuards.Entry.GO, ChunkLoadGuards.projectileEntry(level, budget, 0, 0, 0, 4, 4), "a new tick, a new budget");
+        assertSame(ChunkLoadGuards.Entry.STOP, ChunkLoadGuards.projectileEntry(level, budget, 3, 0, 0, 6, 6), "the projectile spent its three");
     }
 
     @Test

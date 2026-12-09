@@ -18,6 +18,45 @@ public final class ChunkLoadGuards {
     }
 
     /**
+     * Chunk loads a world grants per tick to projectiles flying into unloaded chunks. One per world, held by the
+     * level and used by the thread that ticks it, so nothing is shared between worlds.
+     */
+    public static final class Budget {
+        private long tick = Long.MIN_VALUE;
+        private int used;
+
+        /** Takes one load of the tick {@code now}; false once {@code max} were taken in it. */
+        public boolean tryTake(long now, int max) {
+            if (now != tick) {
+                tick = now;
+                used = 0;
+            }
+            if (used >= max) return false;
+            used++;
+            return true;
+        }
+    }
+
+    /** What a projectile that wants to enter a given chunk is told. */
+    public enum Entry { GO, REFUSED, STOP }
+
+    /**
+     * Projectiles: whether a projectile that moves from chunk to chunk may enter one that is not loaded. A load
+     * costs one of the world's {@code max-per-tick} and one of the projectile's {@code max-per-projectile};
+     * {@link Entry#REFUSED} leaves the projectile where it is until the tick budget allows, {@link Entry#STOP}
+     * means it spent its own and must stop moving sideways. Airplane's "reduce projectile chunk loading"
+     * (Technove, GPL-3.0), via Gale (Martijn Muijsers) and Leaf 0009; the counters are per world and per
+     * projectile instead of static, so worlds ticked in parallel do not share them.
+     */
+    public static Entry projectileEntry(Level level, Budget budget, int loadedByProjectile, int fromX, int fromZ, int toX, int toZ) {
+        if (!BTCCoreConfig.chunkLoadGuardProjectiles) return Entry.GO;
+        if (fromX == toX && fromZ == toZ) return Entry.GO;
+        if (level.getChunkIfLoadedImmediately(toX, toZ) != null) return Entry.GO;
+        if (loadedByProjectile >= BTCCoreConfig.chunkLoadGuardProjectilesPerProjectile) return Entry.STOP;
+        return budget.tryTake(level.getGameTime(), BTCCoreConfig.chunkLoadGuardProjectilesPerTick) ? Entry.GO : Entry.REFUSED;
+    }
+
+    /**
      * Zombie reinforcements: whether the spot picked for one lies in a chunk that is not loaded and must be
      * skipped, as {@code isSpawnPositionOk} would load it to read the block. Paper#11175 (Newwind, GPL-3.0-only), via Leaf 0144.
      */
