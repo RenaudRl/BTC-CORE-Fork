@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 9 Dec 2026 03:32:30 +0100
+Subject: [PATCH] BTC-CORE hooks: the skeleton horse trap keeps its goal when
+ it ends
+
+The goal removed itself from the set GoalSelector was walking. Ported from Leaf 0278 (hayanesuru, GPL-3.0), Leaf dde98e918ab9338fde5c14467c7e0522e4bd9dae.
+
+diff --git a/net/minecraft/world/entity/animal/equine/SkeletonHorse.java b/net/minecraft/world/entity/animal/equine/SkeletonHorse.java
+index 71da9124581c7f5a7a9cdd35f9629397fba75668..df24ac6d09e47ae4e0d73a0513044702f45dbda8 100644
+--- a/net/minecraft/world/entity/animal/equine/SkeletonHorse.java
++++ b/net/minecraft/world/entity/animal/equine/SkeletonHorse.java
+@@ -159,8 +159,11 @@ public class SkeletonHorse extends AbstractHorse {
+             this.isTrap = trap;
+             if (trap) {
+                 this.goalSelector.addGoal(1, this.skeletonTrapGoal);
++                this.skeletonTrapGoal.doTrap = true; // BTCCore - skeleton-trap-goal-stays: the goal ends the trap while the selector walks its goals
+             } else {
+-                this.goalSelector.removeGoal(this.skeletonTrapGoal);
++                // BTCCore start - skeleton-trap-goal-stays: removing the goal here shifts the set the selector is walking (Leaf 0278, GPL-3.0)
++                this.skeletonTrapGoal.doTrap = false;
++                // BTCCore end - skeleton-trap-goal-stays
+             }
+         }
+     }
+diff --git a/net/minecraft/world/entity/animal/equine/SkeletonTrapGoal.java b/net/minecraft/world/entity/animal/equine/SkeletonTrapGoal.java
+index 9f9e7b6b40f0cf12fd5fca848dc223553857b9a0..aec0213985a04edf18d4262296007f9a67fa3ecf 100644
+--- a/net/minecraft/world/entity/animal/equine/SkeletonTrapGoal.java
++++ b/net/minecraft/world/entity/animal/equine/SkeletonTrapGoal.java
+@@ -21,13 +21,15 @@ public class SkeletonTrapGoal extends Goal {
+     private final SkeletonHorse horse;
+     private java.util.List<org.bukkit.entity.HumanEntity> eligiblePlayers; // Paper
+ 
++    public boolean doTrap = true; // BTCCore - skeleton-trap-goal-stays
++
+     public SkeletonTrapGoal(final SkeletonHorse horse) {
+         this.horse = horse;
+     }
+ 
+     @Override
+     public boolean canUse() {
+-        return !(this.eligiblePlayers = this.horse.level().findNearbyBukkitPlayers(this.horse.getX(), this.horse.getY(), this.horse.getZ(), 10.0, net.minecraft.world.entity.EntitySelector.PLAYER_AFFECTS_SPAWNING)).isEmpty(); // Paper - Affects Spawning API & SkeletonHorseTrapEvent
++        return this.doTrap && !(this.eligiblePlayers = this.horse.level().findNearbyBukkitPlayers(this.horse.getX(), this.horse.getY(), this.horse.getZ(), 10.0, net.minecraft.world.entity.EntitySelector.PLAYER_AFFECTS_SPAWNING)).isEmpty(); // Paper - Affects Spawning API & SkeletonHorseTrapEvent
+     }
+ 
+     @Override
+@@ -103,4 +105,11 @@ public class SkeletonTrapGoal extends Goal {
+         );
+         skeleton.setItemSlot(slot, stack);
+     }
++
++    // BTCCore start - skeleton-trap-goal-stays: the goal outlives the trap now, so it no longer pins the players it last saw
++    @Override
++    public void stop() {
++        this.eligiblePlayers = null;
++    }
++    // BTCCore end - skeleton-trap-goal-stays
+ }
