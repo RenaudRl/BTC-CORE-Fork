@@ -246,6 +246,8 @@ public class SWPlugin extends JavaPlugin {
                 getLogger())), this);
         bridgeService = new dev.btc.core.bridge.BridgeService(this, platformSource);
         bridgeService.start();
+        // btc:bedrock (task 4.1): the measured Floodgate source, like the bridge; never the operator's java-only claim.
+        dev.btc.core.bridge.BedrockChannelService.start(this, platformSource);
     }
 
     /** Registers as Bukkit worlds every slime world read in onLoad that is not already one. */

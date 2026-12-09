@@ -134,7 +134,18 @@ tasks {
         jvmArgs("-ea")
     }
 
+    // Ninth: the btc:bedrock sender (task 4.1). Its frame is pinned to the vector the Geyser extension
+    // (btc-bedrock) pins too, and a Java player or an unknown platform must never be sent anything.
+    val bedrockChannelCheck by registering(JavaExec::class) {
+        description = "Runs the dependency-free btc:bedrock channel checks"
+        group = LifecycleBasePlugin.VERIFICATION_GROUP
+        classpath = sourceSets["test"].runtimeClasspath
+        mainClass.set("dev.btc.core.bridge.BedrockChannelCheck")
+        jvmArgs("-ea")
+    }
+
     check {
+        dependsOn(bedrockChannelCheck)
         dependsOn(sourceValuesCheck)
         dependsOn(sessionPlatformBinderCheck)
         dependsOn(bridgeCodecCheck)
