@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 9 Dec 2026 03:39:40 +0100
+Subject: [PATCH] BTC-CORE hooks: optional guard so zombie reinforcements do
+ not load chunks
+
+Ported from Leaf 0144 (Paper#11175, Newwind, GPL-3.0-only), Leaf dde98e918ab9338fde5c14467c7e0522e4bd9dae; gated by performance.chunk-load-guards.zombie-reinforcements.
+
+diff --git a/net/minecraft/world/entity/monster/zombie/Zombie.java b/net/minecraft/world/entity/monster/zombie/Zombie.java
+index 071c1fba954486634599eab7843f7ae751ee5be6..1228cef1314face754cb22aed8b62e8551342f78 100644
+--- a/net/minecraft/world/entity/monster/zombie/Zombie.java
++++ b/net/minecraft/world/entity/monster/zombie/Zombie.java
+@@ -313,6 +313,7 @@ public class Zombie extends Monster {
+                 int yt = y + Mth.nextInt(this.random, 7, 40) * Mth.nextInt(this.random, -1, 1);
+                 int zt = z + Mth.nextInt(this.random, 7, 40) * Mth.nextInt(this.random, -1, 1);
+                 BlockPos spawnPos = new BlockPos(xt, yt, zt);
++                if (dev.btc.core.performance.ChunkLoadGuards.skipReinforcementAt(level, spawnPos)) continue; // BTCCore - chunk-load-guards.zombie-reinforcements (Paper#11175 via Leaf 0144, GPL-3.0)
+                 if (SpawnPlacements.isSpawnPositionOk(type, level, spawnPos)
+                     && SpawnPlacements.checkSpawnRules(type, level, EntitySpawnReason.REINFORCEMENT, spawnPos, level.getRandom())) {
+                     reinforcement.setPos(xt, yt, zt);

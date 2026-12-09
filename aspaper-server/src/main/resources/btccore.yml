@@ -475,6 +475,12 @@ performance:
     enabled: false
     ticks: 100                 # How long the chunk is held (20 ticks = 1 second).
 
+  # Game actions that load a chunk on the tick thread to read one block, and make the tick wait for
+  # the disk. With a guard on, the action treats a chunk that is not loaded as "not there" and goes
+  # on. Each guard changes what happens next to an unloaded chunk, so each is its own switch.
+  chunk-load-guards:
+    zombie-reinforcements: false   # A zombie calling for help does not try spots in unloaded chunks (Paper#11175, via Leaf).
+
   # Network lot: one switch per element, each off until its bench says otherwise. The packet
   # object is what is shared between players, never its encoded bytes (CraftEngine and
   # packetevents rewrite the buffer per connection).
