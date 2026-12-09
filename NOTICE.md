@@ -114,6 +114,27 @@ Derived from other forks, with their notices kept:
   "Lithium: Cache retracting piston collision shapes" (HaHaWTH), with its test on the facing. The
   shapes are held by a class of the fork created on first use, and the vanilla code stays in place
   when the option is off.
+- `aspaper-server/minecraft-patches/features/0038-*.patch` and `0040-*.patch` — Leaf 0176 "Paper PR:
+  Fix cancelled Projectile Events still consuming arrows" (Tamion, PaperMC/Paper#12124,
+  GPL-3.0-only), Leaf `ver/26.3` `dde98e918ab9338fde5c14467c7e0522e4bd9dae`; the bolt of an accepted
+  crossbow shot always leaves the crossbow (BTC addition, 0040).
+- `aspaper-server/minecraft-patches/features/0041-*.patch` — Leaf 0278 "fix skeleton horse trap NPE"
+  (hayanesuru, GPL-3.0), same Leaf revision.
+- `aspaper-server/src/main/java/dev/btc/core/parallel/ThreadLocalRandomSource.java`,
+  `minecraft-patches/features/0039-*.patch`, `paper-patches/features/0016-*.patch` — the idea of
+  Luminol 0004 / paper 0003 "Correct thread unsafe random sources" (MrHua269, GPL-3.0),
+  Luminol-Custom-Archived `dev/26.2` `38a6a1af58b478f7507d8c5b8a2884eee9859fcb`; the Folia class it
+  uses is replaced by a thread-local source of ours.
+- `aspaper-server/src/main/java/dev/btc/core/performance/JoinChunkTicket.java` and
+  `minecraft-patches/features/0042-*.patch` — Leaf 0191 "Paper PR: Add ticket on player join to avoid
+  chunk load-unload-load cycle" (Jason Penilla, PaperMC/Paper#11398, GPL-3.0-only), same Leaf revision;
+  opt-in.
+- `aspaper-server/src/main/java/dev/btc/core/performance/ChunkLoadGuards.java` and
+  `minecraft-patches/features/0043-*.patch` to `0045-*.patch` — Leaf 0144 "Prevent zombie
+  reinforcements loading chunks" (Newwind, PaperMC/Paper#11175, GPL-3.0-only), Leaf 0062 "Don't load
+  chunks to spawn phantoms" (Gale, from MultiPaper by PureGero, GPL-3.0-only) and Leaf 0009 "Reduce
+  projectile chunk loading" (Gale, from Airplane by Technove, GPL-3.0-only), same Leaf revision;
+  opt-in, with per-world and per-projectile counters in place of Airplane's statics.
 
 ## 2. Statement of modifications
 
