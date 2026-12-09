@@ -25,23 +25,37 @@ final class TimerCheck {
     /** One client tick. What a packet is worth. */
     static final double TICK_MILLIS = 50.0;
 
-    /** Ahead of real time by this much, the cadence is no longer explainable by jitter. */
-    static final double VIOLATION_MILLIS = 300.0;
+    /**
+     * Ahead of real time by this much, the cadence is no longer explainable by jitter. The default of
+     * {@code thresholds.timer.violation-millis}.
+     */
+    static final double VIOLATION_MILLIS = IntegrityThresholds.DEFAULT_TIMER_VIOLATION_MILLIS;
 
-    /** How far behind real time the balance may fall; bounds the burst forgiven after a stall. */
-    static final double MAX_DEBT_MILLIS = -3_000.0;
+    /**
+     * How far behind real time the balance may fall; bounds the burst forgiven after a stall. The default
+     * of {@code thresholds.timer.max-debt-millis}, as the (negative) balance floor.
+     */
+    static final double MAX_DEBT_MILLIS = -IntegrityThresholds.DEFAULT_TIMER_MAX_DEBT_MILLIS;
 
     private TimerCheck() {
+    }
+
+    /** {@link #observe(SessionState, long, double, double)} at the default thresholds. */
+    static double observe(final SessionState state, final long nowNanos) {
+        return observe(state, nowNanos, VIOLATION_MILLIS, -MAX_DEBT_MILLIS);
     }
 
     /**
      * Accounts for one movement packet.
      *
+     * @param violationMillis how far ahead of real time the balance may get before it is reported
+     * @param maxDebtMillis how far behind real time the balance may fall, as a positive number
      * @return how many milliseconds ahead of real time the client is when it crosses the threshold,
      *     or {@code 0} when the cadence is acceptable. The balance is reset on a violation so that
      *     one sustained burst is reported once per threshold crossed, not once per packet.
      */
-    static double observe(final SessionState state, final long nowNanos) {
+    static double observe(final SessionState state, final long nowNanos,
+                          final double violationMillis, final double maxDebtMillis) {
         final long last = state.lastMoveNanos();
         state.lastMoveNanos(nowNanos);
         if (last == 0) {
@@ -50,10 +64,10 @@ final class TimerCheck {
         }
         final double elapsedMillis = (nowNanos - last) / 1_000_000.0;
         double balance = state.timerBalanceMillis() + TICK_MILLIS - elapsedMillis;
-        if (balance < MAX_DEBT_MILLIS) {
-            balance = MAX_DEBT_MILLIS;
+        if (balance < -maxDebtMillis) {
+            balance = -maxDebtMillis;
         }
-        if (balance > VIOLATION_MILLIS) {
+        if (balance > violationMillis) {
             state.timerBalanceMillis(0);
             return balance;
         }

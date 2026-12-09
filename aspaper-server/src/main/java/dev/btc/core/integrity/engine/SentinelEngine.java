@@ -94,9 +94,9 @@ public final class SentinelEngine implements SessionObserver {
      * honest distance is zero. Relative teleports are the exception: the client resolves them against
      * its own position, which may trail the server's by the movement still in flight, so a fraction of
      * a block is tolerated. Half a block is deliberately generous for observation; 4.1 narrows it from
-     * the journal, not from here.
+     * the journal, not from here. The default of {@code thresholds.teleport-arrival.tolerance}.
      */
-    static final double ARRIVAL_TOLERANCE = 0.5;
+    static final double ARRIVAL_TOLERANCE = IntegrityThresholds.DEFAULT_ARRIVAL_TOLERANCE;
 
     /**
      * How long a velocity the server sent stays in the prediction. The client applies it on receipt,
@@ -146,15 +146,24 @@ public final class SentinelEngine implements SessionObserver {
     /** Clock of the interaction window and of the report gates; injected so a test needs no sleep. */
     private final LongSupplier burstClock;
 
+    /** The thresholds of the movement, timer, reach and arrival checks for a Java client. */
+    private final IntegrityThresholds thresholds;
+
+    /** What each check adds for, or no longer does for, a session {@link ServerAdapter#platformOf} says is Bedrock. */
+    private final BedrockPolicy bedrock;
+
     SentinelEngine(final CheckRegistry checks, final ExemptionRegistry exemptions,
                    final ServerAdapter server, final InteractBurst.Settings burst,
-                   final DeterministicChecks.Settings deterministic, final LongSupplier burstClock) {
+                   final DeterministicChecks.Settings deterministic, final LongSupplier burstClock,
+                   final IntegrityThresholds thresholds, final BedrockPolicy bedrock) {
         this.checks = checks;
         this.exemptions = exemptions;
         this.server = server;
         this.burst = burst;
         this.deterministic = deterministic;
         this.burstClock = burstClock;
+        this.thresholds = thresholds;
+        this.bedrock = bedrock;
     }
 
     /**
@@ -185,7 +194,17 @@ public final class SentinelEngine implements SessionObserver {
                                  final ExemptionRegistry exemptions, final ServerAdapter server,
                                  final InteractBurst.Settings burst, final DeterministicChecks.Settings deterministic,
                                  final LongSupplier burstClock) {
-        final SentinelEngine engine = new SentinelEngine(checks, exemptions, server, burst, deterministic, burstClock);
+        return install(owner, checks, exemptions, server, burst, deterministic, burstClock,
+            IntegrityThresholds.configured(), BedrockPolicy.configured());
+    }
+
+    static AutoCloseable install(final Plugin owner, final CheckRegistry checks,
+                                 final ExemptionRegistry exemptions, final ServerAdapter server,
+                                 final InteractBurst.Settings burst, final DeterministicChecks.Settings deterministic,
+                                 final LongSupplier burstClock, final IntegrityThresholds thresholds,
+                                 final BedrockPolicy bedrock) {
+        final SentinelEngine engine = new SentinelEngine(checks, exemptions, server, burst, deterministic,
+            burstClock, thresholds, bedrock);
         engine.registerChecks(owner);
         final AutoCloseable seam = SentinelHooks.install(engine);
         installed = engine;
@@ -365,7 +384,9 @@ public final class SentinelEngine implements SessionObserver {
             observeArrival(player, state, x, y, z);
         }
         final long now = System.nanoTime();
-        final double aheadMillis = TimerCheck.observe(state, now);
+        final double aheadMillis = TimerCheck.observe(state, now,
+            thresholds.timerViolationMillis() + bedrock.margin(TIMER, server.platformOf(player)),
+            thresholds.timerMaxDebtMillis());
         if (aheadMillis > 0 && !exempted(player, CheckGroup.MOVEMENT)) {
             violate(player, TIMER, aheadMillis / TimerCheck.TICK_MILLIS,
                 String.format(Locale.ROOT, "cadence %.0f ms ahead of real time", aheadMillis));
@@ -409,13 +430,29 @@ public final class SentinelEngine implements SessionObserver {
                 Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY);
             return;
         }
-        final Judgement judgement = MovementPredictor.judge(state, context, x, y, z, onGround, now);
+        final ClientPlatform origin = context.platform();
+        final Judgement judgement = MovementPredictor.judge(state, context, x, y, z, onGround, now,
+            thresholds.speedUncertainty() + bedrock.margin(SPEED, origin),
+            thresholds.flyUncertainty() + bedrock.margin(FLY, origin));
+        boolean fallDisagreed = false;
         for (final Divergence divergence : judgement.divergences()) {
             if (divergence.check().equals(PHASE)) {
-                state.holdPhase(divergence, context.platform());
+                // The judgement keeps running; only the line is not held for a platform the policy disables it for.
+                if (!bedrock.disabled(PHASE, origin)) {
+                    state.holdPhase(divergence, origin);
+                }
+            } else if (divergence.check().equals(FALL)) {
+                fallDisagreed = true;
+                // Counted whatever the platform and any exemption; only the line waits for the run to be long enough.
+                if (state.fallDisagreed() > bedrock.margin(FALL, origin)) {
+                    report(player, divergence, origin);
+                }
             } else {
-                report(player, divergence, context.platform());
+                report(player, divergence, origin);
             }
+        }
+        if (!fallDisagreed) {
+            state.fallAgreed();
         }
         state.moved(x, y, z, context.supported(), onGround, verticalFree,
             judgement.horizontalCap(), judgement.verticalCap());
@@ -428,7 +465,7 @@ public final class SentinelEngine implements SessionObserver {
         final double dz = z - state.teleportZ();
         final double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
         final Optional<TeleportKind> declared = server.consumeDeclaredTeleport(player, x, y, z);
-        if (distance <= ARRIVAL_TOLERANCE) {
+        if (distance <= thresholds.arrivalTolerance() + bedrock.margin(TELEPORT_ARRIVAL, server.platformOf(player))) {
             declared.ifPresent(kind -> server.verbose(String.format(Locale.ROOT,
                 "[Sentinel] %s arrived as expected after a %s teleport", name(player), kind)));
             return;
@@ -465,7 +502,9 @@ public final class SentinelEngine implements SessionObserver {
         if (read.isEmpty()) {
             return;
         }
-        ReachCheck.judge(read.get()).ifPresent(divergence -> report(player, divergence, read.get().platform()));
+        final ClientPlatform origin = read.get().platform();
+        ReachCheck.judge(read.get(), thresholds.reachUncertainty() + bedrock.margin(REACH, origin))
+            .ifPresent(divergence -> report(player, divergence, origin));
         observeWallHit(player, state, targetEntityId, read.get());
     }
 
@@ -481,11 +520,13 @@ public final class SentinelEngine implements SessionObserver {
         }
         // The window is fed whether or not the group is exempted, like the other counters: an exemption
         // silences the line, it does not stop the measurement.
-        final BurstWindow window = session(player).interactBurst();
+        final ClientPlatform origin = server.platformOf(player);
+        final BurstWindow window = session(player).interactBurst(burst,
+            (int) bedrock.margin(InteractBurst.CHECK, origin));
         if (!window.record(burstClock.getAsLong()) || exempted(player, CheckGroup.INTERACTION)) {
             return;
         }
-        violate(player, InteractBurst.CHECK, 1.0, InteractBurst.detail(server.platformOf(player),
+        violate(player, InteractBurst.CHECK, 1.0, InteractBurst.detail(origin,
             window.lastCount(), TimeUnit.NANOSECONDS.toMillis(window.lastSpanNanos()), burst.windowMillis(),
             window.threshold(), targetEntityId));
     }
@@ -500,8 +541,13 @@ public final class SentinelEngine implements SessionObserver {
             || targets <= deterministic.maxTargetsPerTick()) {
             return;
         }
-        reportDeterministic(player, state, DeterministicChecks.MULTI_TARGET, DeterministicChecks.multiTargetDetail(
-            server.platformOf(player), targets, deterministic.maxTargetsPerTick(), targetEntityId));
+        final ClientPlatform origin = server.platformOf(player);
+        final int allowed = deterministic.maxTargetsPerTick() + (int) bedrock.margin(DeterministicChecks.MULTI_TARGET, origin);
+        if (targets <= allowed) {
+            return;
+        }
+        reportDeterministic(player, state, DeterministicChecks.MULTI_TARGET,
+            DeterministicChecks.multiTargetDetail(origin, targets, allowed, targetEntityId));
     }
 
     /** The held slot changed after an action of the same client tick: the client sends the slot first. */
@@ -555,7 +601,8 @@ public final class SentinelEngine implements SessionObserver {
      */
     private void observeTickEnd(final UUID player, final SessionState state) {
         final boolean bounded = deterministic.tickEndFlood() == InteractBurst.Mode.OBSERVE;
-        final int burst = deterministic.tickEndBurst();
+        final int burst = deterministic.tickEndBurst() + (bounded
+            ? (int) bedrock.margin(DeterministicChecks.TICK_END_FLOOD, server.platformOf(player)) : 0);
         if (!state.ticks().tickEnded(burstClock.getAsLong(), server.tickNanos(), burst, bounded)) {
             reportDeterministic(player, state, DeterministicChecks.TICK_END_FLOOD,
                 DeterministicChecks.tickEndFloodDetail(server.platformOf(player), burst));
@@ -662,7 +709,9 @@ public final class SentinelEngine implements SessionObserver {
     }
 
     private SessionState newSession() {
-        return new SessionState(burst.newWindow(), deterministic.maxTargetsPerTick());
+        // The ledger counts targets up to one more than it is sized for: size it for the widest margin any platform has.
+        return new SessionState(burst.newWindow(), deterministic.maxTargetsPerTick()
+            + (int) bedrock.configuredMargin(DeterministicChecks.MULTI_TARGET));
     }
 
     private boolean exempted(final UUID player, final CheckGroup group) {
