@@ -9,7 +9,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Base64;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 import java.util.logging.Logger;
@@ -82,17 +86,43 @@ public final class BedrockChannel {
    * @return the sealing codec, or {@code null} (channel closed, reason logged) when absent or invalid
    */
   static @Nullable BedrockFrame readKey(final Path folder, final Logger logger) {
+    return readKey(folder, logger, BedrockChannel::posixMode);
+  }
+
+  /** Reads the POSIX mode of a file; {@code null} where the file system has none (Windows). */
+  @FunctionalInterface
+  interface ModeReader {
+    Set<PosixFilePermission> of(Path file) throws IOException;
+  }
+
+  private static @Nullable Set<PosixFilePermission> posixMode(final Path file) throws IOException {
+    final PosixFileAttributeView view = Files.getFileAttributeView(file, PosixFileAttributeView.class);
+    return view == null ? null : view.readAttributes().permissions();
+  }
+
+  static @Nullable BedrockFrame readKey(final Path folder, final Logger logger, final ModeReader modes) {
     final Path file = folder.resolve(KEY_FILE);
     if (!Files.isRegularFile(file)) {
       logger.info("btc:bedrock closed: no " + file + " (32 random bytes in base64, outside git)");
       return null;
     }
     try {
+      // Same trap as Floodgate's key.pem: a permissive umask leaves the key readable by local accounts.
+      final Set<PosixFilePermission> mode = modes.of(file);
+      if (mode != null && mode.stream().anyMatch(BedrockChannel::groupOrOthers)) {
+        logger.severe("btc:bedrock closed: " + file + " is accessible by group or others ("
+            + PosixFilePermissions.toString(mode) + "); chmod 600 it and restart");
+        return null;
+      }
       return BedrockFrame.fromSecret(Base64.getDecoder().decode(Files.readString(file, StandardCharsets.US_ASCII).trim()));
     } catch (IOException | IllegalArgumentException invalid) {
       logger.warning("btc:bedrock closed: " + file + " unreadable (" + invalid.getMessage() + ")");
       return null;
     }
+  }
+
+  private static boolean groupOrOthers(final PosixFilePermission permission) {
+    return permission.name().startsWith("GROUP_") || permission.name().startsWith("OTHERS_");
   }
 
   /** Asks the extension to show a native toast to one Bedrock player. */
