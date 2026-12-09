@@ -210,6 +210,9 @@ public final class BTCCoreConfig {
     public static boolean networkSpreadLatencyUpdates = false;
     public static boolean networkSharedChunkPackets = false;
     public static boolean networkFilterEntityMotion = false;
+    // Join chunk ticket (Leaf 0191): the chunk a player joins in is held for a while, off by default
+    public static boolean joinChunkTicketEnabled = false;
+    public static int joinChunkTicketTicks = 100;
     public static List<String> networkFilterEntityMotionAlwaysSend = List.of(
         "minecraft:eye_of_ender", "minecraft:squid", "minecraft:glow_squid", "minecraft:shulker_bullet", "minecraft:fishing_bobber");
 
@@ -1076,6 +1079,9 @@ public final class BTCCoreConfig {
             "performance.simple-farm-checks.dry-growth-speed", dev.btc.core.performance.SimpleFarmChecks.FIELD_DRY_GROWTH_SPEED));
 
         pistonShapeCacheEnabled = getBoolean("performance.piston-shape-cache.enabled", false);
+
+        joinChunkTicketEnabled = getBoolean("performance.join-chunk-ticket.enabled", false);
+        joinChunkTicketTicks = Math.max(1, getInt("performance.join-chunk-ticket.ticks", joinChunkTicketTicks));
 
         networkLazyNonFlushPackets = getBoolean("performance.network.lazy-non-flush-packets", false);
         networkFastVarInt = getBoolean("performance.network.fast-varint", false);
