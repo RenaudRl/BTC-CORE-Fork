@@ -44,10 +44,10 @@ Leaf's POI, sensor, Mob and ShulkerBoxBlock hunks; its queue policies that
 drop or flush searches.
 
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 908940bd647557c65e0a1eee94932b75b8d7ef38..1798fc4ac888c41b5cb7c8630abb1590fc42d291 100644
+index 42fbe7b207868a594b539062486a6c2755161334..d3a28c2ebe4091bca532f14e945c006af548700a 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
-@@ -1078,6 +1078,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+@@ -1081,6 +1081,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
          // Paper start - Improved watchdog support - move final shutdown items here
          Util.shutdownExecutors();
          dev.btc.core.async.ParallelTracker.shutdown(); // BTCCore - async.parallel-tracker

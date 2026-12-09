@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Tue, 8 Dec 2026 17:26:02 +0100
+Subject: [PATCH] BTC-CORE hooks: drops of a reverted item use stay out of the
+ world
+
+
+diff --git a/net/minecraft/world/item/ItemStack.java b/net/minecraft/world/item/ItemStack.java
+index e907eff7735ccaceb0257f675b9c033bb3e063b3..12c48e77234fb545441b701efdce251b1c8200ae 100644
+--- a/net/minecraft/world/item/ItemStack.java
++++ b/net/minecraft/world/item/ItemStack.java
+@@ -388,6 +388,11 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+                 level.captureTreeGeneration = isBonemeal;
+             }
+ 
++            // BTCCore start - reverted-use-on-drops: items thrown by the use wait until the block changes are accepted (PaperMC/Paper#14432, GPL-3.0)
++            List<net.minecraft.world.entity.item.ItemEntity> previousCapturedDrops = level.captureDrops;
++            level.captureDrops = new java.util.ArrayList<>();
++            List<net.minecraft.world.entity.item.ItemEntity> capturedDrops;
++            // BTCCore end - reverted-use-on-drops
+             List<org.bukkit.craftbukkit.block.CraftBlockState> capturedBlockStates;
+             List<net.minecraft.world.level.block.entity.BlockEntity> capturedBlockEntities;
+             org.bukkit.TreeType treeType;
+@@ -397,6 +402,8 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+             } finally {
+                 level.captureBlockStates = false;
+                 level.captureTreeGeneration = false;
++                capturedDrops = level.captureDrops; // BTCCore - reverted-use-on-drops
++                level.captureDrops = previousCapturedDrops; // BTCCore - reverted-use-on-drops
+ 
+                 capturedBlockStates = new java.util.ArrayList<>(level.capturedBlockStates.values());
+                 level.capturedBlockStates.clear();
+@@ -436,6 +443,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+                         snapshot.place(snapshot.getFlags());
+                         level.checkCapturedTreeStateForObserverNotify(pos, snapshot); // Paper - notify observers even if grow failed
+                     }
++                    capturedDrops.forEach(level::addFreshEntity); // BTCCore - reverted-use-on-drops
+                     player.awardStat(Stats.ITEM_USED.get(usedItem)); // SPIGOT-7236 - award stat
+                 }
+                 return result;
+@@ -468,6 +476,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+                     for (net.minecraft.world.level.block.entity.BlockEntity blockEntity : capturedBlockEntities) {
+                         level.setBlockEntity(blockEntity);
+                     }
++                    capturedDrops.forEach(level::addFreshEntity); // BTCCore - reverted-use-on-drops
+ 
+                     for (org.bukkit.craftbukkit.block.CraftBlockState snapshot : capturedBlockStates) {
+                         net.minecraft.world.level.block.state.BlockState oldBlock = snapshot.getHandle();
+@@ -514,6 +523,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+                 return result;
+                 // CraftBukkit end
+             } else {
++                capturedDrops.forEach(level::addFreshEntity); // BTCCore - reverted-use-on-drops
+                 return result;
+             }
+         }

@@ -13,10 +13,10 @@ by dev.btc.core.playerdata, in order per player. Leaf's async level.dat save
 is not ported.
 
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 1798fc4ac888c41b5cb7c8630abb1590fc42d291..25c196cf89e60cf49bf16db35af6076693bbf3bb 100644
+index d3a28c2ebe4091bca532f14e945c006af548700a..a3b105b3eae5b150f32b54365b5ac4879ab15007 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
-@@ -1019,6 +1019,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+@@ -1022,6 +1022,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
              this.playerList.removeAll(this.isRestarting); // Paper
              this.getConnection().handleAllDisconnections(); // Paper
          }
@@ -67,7 +67,7 @@ index f6601bc30fa37a309923ea9883b04233f83b2c0b..0278bd71c88e39ca038d7410900f9094
                      .map(tag -> {
                          org.bukkit.craftbukkit.entity.CraftPlayer craftPlayer = player.getBukkitEntity();
 diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
-index 31f36006319d69d8f1571a9caf34c30394ad6e5c..144fd313b13dff552251895d15bf7c1c626d0aef 100644
+index 5cb10d8c6bacae466ad98ebc7721b8ddf0283ca7..4b8d94d5079d2d1f36f32291f9825d01d0aaedcc 100644
 --- a/net/minecraft/server/players/PlayerList.java
 +++ b/net/minecraft/server/players/PlayerList.java
 @@ -415,6 +415,14 @@ public abstract class PlayerList {

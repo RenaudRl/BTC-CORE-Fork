@@ -5,10 +5,10 @@ Subject: [PATCH] Prevent config disk io on world load
 
 
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 7674e1551dd0ccb6e1a45953a94049ef2d37ad94..2d543081a0cae216d35ebb34bda9f48abd706389 100644
+index 2c7dac67916a407275f07d081e074487264ee947..33cd321e7677549bb1c05155d22e7aa84d166ae2 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
-@@ -665,7 +665,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+@@ -667,7 +667,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
          savedDataStorage.set(io.papermc.paper.world.saveddata.PaperWorldPDC.TYPE, loadedWorldData.pdc() == null ? io.papermc.paper.world.saveddata.PaperWorldPDC.TYPE.constructor().get() : loadedWorldData.pdc());
          final GameRules gameRules = new GameRules(server.getWorldData().enabledFeatures(), savedDataStorage.computeIfAbsent(net.minecraft.world.level.gamerules.GameRuleMap.TYPE));
          this.gameRules = gameRules;
@@ -18,7 +18,7 @@ index 7674e1551dd0ccb6e1a45953a94049ef2d37ad94..2d543081a0cae216d35ebb34bda9f48a
          this.weatherData.setLevel(this);
          this.typeKey = typeKey;
 diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
-index 21878bd770f6c0bc10dd0a67be5bd94d7e16f741..932865a9c5aafc4ce9759ababb5ea869ebb97ecf 100644
+index ab49bb83b51a3ac210f4c51ec48c11036912149e..95a66ac2777fa04b9a7ab13d0dd0ded6e3b989f7 100644
 --- a/net/minecraft/world/level/Level.java
 +++ b/net/minecraft/world/level/Level.java
 @@ -849,7 +849,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl

@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 9 Dec 2026 03:26:42 +0100
+Subject: [PATCH] BTC-CORE hooks: an accepted crossbow shot always unloads its
+ bolt
+
+setConsumeItem(false) left the bolt loaded, so the crossbow fired forever. Follow-up of the port of Leaf 0176.
+
+diff --git a/net/minecraft/world/item/ProjectileWeaponItem.java b/net/minecraft/world/item/ProjectileWeaponItem.java
+index 1e114ef6e3fa64f6ad5b0a41377c9544f96c155a..8b4eb3d88373df308904e2cc3196725d69b8dee5 100644
+--- a/net/minecraft/world/item/ProjectileWeaponItem.java
++++ b/net/minecraft/world/item/ProjectileWeaponItem.java
+@@ -107,6 +107,21 @@ public abstract class ProjectileWeaponItem extends Item {
+                     continue;
+                 }
+                 atLeastOneShootBowEventUncancelled = true;
++                // An accepted shot always unloads its bolt, whatever shouldConsumeItem says (that flag only decides
++                // whether the arrow can be picked up again); a bolt that fails to spawn is lost, as in vanilla.
++                boolean fromCrossbow = weapon.is(Items.CROSSBOW);
++                if (fromCrossbow) {
++                    // A plugin may have swapped the item in the hand during the event: read it again
++                    weapon = shooter.getItemInHand(hand);
++                    if (weapon.is(Items.CROSSBOW)) {
++                        net.minecraft.world.item.component.ChargedProjectiles loaded = weapon.get(DataComponents.CHARGED_PROJECTILES);
++                        if (loaded != null) { // a plugin may have emptied the crossbow during the event
++                            List<ItemStack> newProjectiles = loaded.itemCopies().collect(java.util.stream.Collectors.toCollection(ArrayList::new));
++                            newProjectiles.remove(i - (projectiles.size() - newProjectiles.size()));
++                            weapon.set(DataComponents.CHARGED_PROJECTILES, net.minecraft.world.item.component.ChargedProjectiles.ofNonEmpty(newProjectiles));
++                        }
++                    }
++                }
+                 // BTCCore end - cancelled-shot-keeps-ammo
+ 
+                 if (event.getProjectile() == projectileEntity.getBukkitEntity()) {
+@@ -124,19 +139,8 @@ public abstract class ProjectileWeaponItem extends Item {
+                 if (!event.shouldConsumeItem() && projectileEntity instanceof AbstractArrow abstractArrow) {
+                     abstractArrow.pickup = AbstractArrow.Pickup.CREATIVE_ONLY;
+                 }
+-                if (event.shouldConsumeItem()) {
+-                    // A plugin may have swapped the item in the hand during the event: read it again
+-                    weapon = shooter.getItemInHand(hand);
+-                    if (weapon.is(Items.CROSSBOW)) {
+-                        net.minecraft.world.item.component.ChargedProjectiles loaded = weapon.get(DataComponents.CHARGED_PROJECTILES);
+-                        if (loaded != null) { // a plugin may have emptied the crossbow during the event
+-                            List<ItemStack> newProjectiles = loaded.itemCopies().collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+-                            newProjectiles.remove(i - (projectiles.size() - newProjectiles.size()));
+-                            weapon.set(DataComponents.CHARGED_PROJECTILES, net.minecraft.world.item.component.ChargedProjectiles.ofNonEmpty(newProjectiles));
+-                        }
+-                    } else if (level.shouldConsumeArrow) {
+-                        unrealizedDrawResult.consumeProjectilesFromPlayerInventory(i);
+-                    }
++                if (!fromCrossbow && event.shouldConsumeItem() && level.shouldConsumeArrow) {
++                    unrealizedDrawResult.consumeProjectilesFromPlayerInventory(i);
+                 }
+                 // BTCCore end - cancelled-shot-keeps-ammo
+                 weapon.hurtAndBreak(this.getDurabilityUse(projectile), shooter, hand.asEquipmentSlot());

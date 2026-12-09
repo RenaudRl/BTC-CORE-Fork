@@ -42,7 +42,7 @@ hunks is one null test.
 BTC addition; nothing is ported.
 
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 9ded8d82e6d92033ab2b9ef922696024e29d1004..bf5d25c71e601ec85aed32e56d275705fa3fc4dc 100644
+index 570c3881d06f764b726ba16b57eabc711a1f705e..6d51f3d0d8634ef6f62a383a710694093ce5cd70 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -201,6 +201,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -53,7 +53,7 @@ index 9ded8d82e6d92033ab2b9ef922696024e29d1004..bf5d25c71e601ec85aed32e56d275705
      private final ServerWaypointManager waypointManager;
      private EnvironmentAttributeSystem environmentAttributes;
      // Paper - rewrite chunk system
-@@ -1721,6 +1722,16 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+@@ -1724,6 +1725,16 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
                  return true;
              }
              // Paper end - capture all item additions to the world
@@ -70,7 +70,7 @@ index 9ded8d82e6d92033ab2b9ef922696024e29d1004..bf5d25c71e601ec85aed32e56d275705
              // SPIGOT-6415: Don't call spawn event when reason is null. For example when an entity teleports to a new world.
              if (spawnReason != null && !org.bukkit.craftbukkit.event.CraftEventFactory.doEntityAddEventCalling(this, entity, spawnReason)) {
                  return false;
-@@ -3177,6 +3188,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+@@ -3154,6 +3165,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
          @Override
          public void onTrackingStart(final Entity entity) {
              org.spigotmc.AsyncCatcher.catchOp("entity register"); // Spigot
@@ -78,14 +78,14 @@ index 9ded8d82e6d92033ab2b9ef922696024e29d1004..bf5d25c71e601ec85aed32e56d275705
              // ServerLevel.this.getChunkSource().addEntity(entity); // Paper - ignore and warn about illegal addEntity calls instead of crashing server; moved down below valid=true
              if (entity instanceof ServerPlayer player) {
                  ServerLevel.this.players.add(player);
-@@ -3227,6 +3239,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+@@ -3204,6 +3216,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
          @Override
          public void onTrackingEnd(final Entity entity) {
              org.spigotmc.AsyncCatcher.catchOp("entity unregister"); // Spigot
 +            if (ServerLevel.this.btc$census != null) ServerLevel.this.btc$census.removed(entity.getType().getCategory().ordinal(), net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getId(entity.getType())); // BTCCore - world.entity-census
-             // Spigot start
+             // Paper start - Rework map holder tracking - remove the player from the maps they are subscribed to
              if (entity instanceof Player player) {
-                 SavedDataStorage storage = getServer().getDataStorage();
+                 for (final MapItemSavedData map : new java.util.ArrayList<>(player.subscribedMaps)) {
 diff --git a/net/minecraft/world/entity/ai/behavior/VillagerMakeLove.java b/net/minecraft/world/entity/ai/behavior/VillagerMakeLove.java
 index 979b537bb459898a501af86280fa313ac58510b2..b1ce1304f1fd21b7beefdfd7473a17db75ef5efe 100644
 --- a/net/minecraft/world/entity/ai/behavior/VillagerMakeLove.java

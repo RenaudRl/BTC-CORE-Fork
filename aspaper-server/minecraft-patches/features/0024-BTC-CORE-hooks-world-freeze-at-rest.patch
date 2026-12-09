@@ -27,10 +27,10 @@ tick asks again.
 BTC addition; nothing is ported.
 
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 41f3d053cf6548448675d475beb42964faa7b7ac..521d13037b2d1ce0978a7900bdcc05b665bd0a4c 100644
+index 0aa1a7a348d8f67490d085c80072fb2128e2cb67..2faaa7c14f85465bbe6789a0f84b00eab8f60afa 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
-@@ -1802,6 +1802,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+@@ -1806,6 +1806,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
          this.isIteratingOverLevels = true; // Paper - Throw exception on world create while being ticked
          if (dev.btc.core.world.WorldTickLoop.ACTIVE) dev.btc.core.world.WorldTickLoop.tick(this, haveTime); else // BTCCore - parallel-world-ticking, world.quarantine: the worlds tick behind the coordinator; both off = the loop below, untouched
          for (ServerLevel level : this.getAllLevels()) {
@@ -39,7 +39,7 @@ index 41f3d053cf6548448675d475beb42964faa7b7ac..521d13037b2d1ce0978a7900bdcc05b6
              level.hasEntityMoveEvent = io.papermc.paper.event.entity.EntityMoveEvent.getHandlerList().getRegisteredListeners().length > 0; // Paper - Add EntityMoveEvent
              level.updateLagCompensationTick(); // Paper - lag compensation
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 70c50c289fcd816883d42032e831b20d7b390645..53d50755c4ef54b93ee23d16bf7ee314a99c6044 100644
+index 646666758ab2992d484db26508e375ae4005d532..2a7c7fbd8198fe5306c1f67ddbfb71591fc2939c 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -203,6 +203,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet

@@ -1,0 +1,250 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 9 Dec 2026 03:18:50 +0100
+Subject: [PATCH] BTC-CORE hooks: a cancelled shot event keeps the ammo
+
+The arrow of a bow and the bolt of a crossbow leave the quiver or the crossbow once the EntityShootBowEvent is accepted, not before. Ported from Leaf 0176 (PaperMC/Paper#12124, GPL-3.0-only, Tamion), Leaf dde98e918ab9338fde5c14467c7e0522e4bd9dae.
+
+diff --git a/net/minecraft/world/item/BowItem.java b/net/minecraft/world/item/BowItem.java
+index c79f895ebc95ebbee1cfdf371f9544d351333938..f7aff668defeadcd4c4bfa50b1cd9a41501d3c8c 100644
+--- a/net/minecraft/world/item/BowItem.java
++++ b/net/minecraft/world/item/BowItem.java
+@@ -36,9 +36,9 @@ public class BowItem extends ProjectileWeaponItem {
+                 return false;
+             }
+ 
+-            List<ItemStack> firedProjectiles = draw(itemStack, projectile, player);
++            List<ItemStack> firedProjectiles = draw(itemStack, projectile, player, ProjectileDrawingItemConsumption.MAYBE_LATER); // BTCCore - cancelled-shot-keeps-ammo: the arrow stays in the quiver until the shot is accepted
+             if (level instanceof ServerLevel serverLevel && !firedProjectiles.isEmpty()) {
+-                this.shoot(serverLevel, player, player.getUsedItemHand(), itemStack, firedProjectiles, pow * 3.0F, 1.0F, pow == 1.0F, null, pow); // Paper - Pass draw strength
++                if (!this.shoot(serverLevel, player, player.getUsedItemHand(), itemStack, new UnrealizedDrawResult(firedProjectiles, projectile), pow * 3.0F, 1.0F, pow == 1.0F, null, pow)) return false; // Paper - Pass draw strength // BTCCore - cancelled-shot-keeps-ammo: every shot cancelled, no sound and no stat
+             }
+ 
+             level.playSound(
+diff --git a/net/minecraft/world/item/CrossbowItem.java b/net/minecraft/world/item/CrossbowItem.java
+index c2ef262f63793ddcd2db9b9d887227477f599e74..022b3473b094da9db2d82935dccb233372026f4d 100644
+--- a/net/minecraft/world/item/CrossbowItem.java
++++ b/net/minecraft/world/item/CrossbowItem.java
+@@ -135,6 +135,11 @@ public class CrossbowItem extends ProjectileWeaponItem {
+         }
+ 
+         projectileEntity.shoot(shotVector.x(), shotVector.y(), shotVector.z(), power, uncertainty);
++    }
++
++    // BTCCore start - cancelled-shot-keeps-ammo: the sound plays once the shot event is accepted, not before
++    @Override
++    protected void onShotAccepted(final LivingEntity livingEntity, final int index) {
+         float soundPitch = getShotPitch(livingEntity.getRandom(), index);
+         livingEntity.level()
+             .playSound(
+@@ -148,6 +153,7 @@ public class CrossbowItem extends ProjectileWeaponItem {
+                 soundPitch
+             );
+     }
++    // BTCCore end - cancelled-shot-keeps-ammo
+ 
+     private static Vector3f getProjectileShotVector(final LivingEntity body, final Vec3 originalVector, final float angle) {
+         Vector3f viewVec = originalVector.toVector3f().normalize();
+@@ -196,10 +202,10 @@ public class CrossbowItem extends ProjectileWeaponItem {
+         final @Nullable LivingEntity targetOverride
+     ) {
+         if (level instanceof ServerLevel serverLevel) {
+-            ChargedProjectiles charged = weapon.set(DataComponents.CHARGED_PROJECTILES, ChargedProjectiles.EMPTY);
++            ChargedProjectiles charged = weapon.get(DataComponents.CHARGED_PROJECTILES); // BTCCore - cancelled-shot-keeps-ammo: the bolts leave the crossbow one by one, as their shots are accepted
+             if (charged != null && !charged.isEmpty()) {
+                 List<ItemStack> projectiles = charged.itemCopies().toList();
+-                this.shoot(serverLevel, shooter, hand, weapon, projectiles, power, uncertainty, shooter instanceof Player, targetOverride, 1.0F); // Paper - Pass draw strength
++                if (!this.shoot(serverLevel, shooter, hand, weapon, projectiles, power, uncertainty, shooter instanceof Player, targetOverride, 1.0F)) return; // Paper - Pass draw strength // BTCCore - cancelled-shot-keeps-ammo
+                 if (shooter instanceof ServerPlayer player) {
+                     CriteriaTriggers.SHOT_CROSSBOW.trigger(player, weapon);
+                     player.awardStat(Stats.ITEM_USED.get(weapon.getItem()));
+diff --git a/net/minecraft/world/item/ProjectileWeaponItem.java b/net/minecraft/world/item/ProjectileWeaponItem.java
+index 9832ee1762efdd96d50fd2fa38a1119099204c1f..1e114ef6e3fa64f6ad5b0a41377c9544f96c155a 100644
+--- a/net/minecraft/world/item/ProjectileWeaponItem.java
++++ b/net/minecraft/world/item/ProjectileWeaponItem.java
+@@ -40,7 +40,20 @@ public abstract class ProjectileWeaponItem extends Item {
+ 
+     public abstract int getDefaultProjectileRange();
+ 
+-    protected void shoot(
++    // BTCCore start - cancelled-shot-keeps-ammo: the ammo of a shot is taken once the shot event is accepted (PaperMC/Paper#12124 via Leaf 0176, GPL-3.0)
++    protected record UnrealizedDrawResult(
++        List<ItemStack> projectiles,
++        // Null when the ammo was taken already (a crossbow takes it when it is loaded)
++        @Nullable ItemStack originalInPlayerInventory
++    ) {
++        public void consumeProjectilesFromPlayerInventory(final int projectStackIndex) {
++            if (projectStackIndex != 0 || this.originalInPlayerInventory == null) return;
++            if (this.projectiles.isEmpty()) return;
++            this.originalInPlayerInventory.shrink(this.projectiles.get(projectStackIndex).getCount());
++        }
++    }
++
++    protected boolean shoot(
+         final ServerLevel level,
+         final LivingEntity shooter,
+         final InteractionHand hand,
+@@ -52,6 +65,25 @@ public abstract class ProjectileWeaponItem extends Item {
+         final @Nullable LivingEntity targetOverride
+         , final float drawStrength // Paper - Pass draw strength
+     ) {
++        return this.shoot(level, shooter, hand, weapon, new UnrealizedDrawResult(projectiles, null), power, uncertainty, isCrit, targetOverride, drawStrength);
++    }
++
++    /** @return whether at least one shot event was not cancelled */
++    protected boolean shoot(
++        final ServerLevel level,
++        final LivingEntity shooter,
++        final InteractionHand hand,
++        ItemStack weapon,
++        final UnrealizedDrawResult unrealizedDrawResult,
++        final float power,
++        final float uncertainty,
++        final boolean isCrit,
++        final @Nullable LivingEntity targetOverride
++        , final float drawStrength // Paper - Pass draw strength
++    ) {
++        final List<ItemStack> projectiles = unrealizedDrawResult.projectiles();
++        boolean atLeastOneShootBowEventUncancelled = false;
++        // BTCCore end - cancelled-shot-keeps-ammo
+         float maxAngle = EnchantmentHelper.processProjectileSpread(level, weapon, shooter, 0.0F);
+         float angleStep = projectiles.size() == 1 ? 0.0F : 2.0F * maxAngle / (projectiles.size() - 1);
+         float angleOffset = (projectiles.size() - 1) % 2 * angleStep / 2.0F;
+@@ -67,11 +99,15 @@ public abstract class ProjectileWeaponItem extends Item {
+                 Projectile projectileEntity = this.createProjectile(level, shooter, weapon, projectile, isCrit);
+                 this.shootProjectile(shooter, projectileEntity, index, power, uncertainty, angle, targetOverride);
+ 
+-                org.bukkit.event.entity.EntityShootBowEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityShootBowEvent(shooter, weapon, projectile, projectileEntity, hand, drawStrength, true);
++                // BTCCore start - cancelled-shot-keeps-ammo: one event per projectile, announcing whether the ammo will be taken
++                boolean preConsumption = weapon.is(Items.CROSSBOW) || level.shouldConsumeArrow;
++                org.bukkit.event.entity.EntityShootBowEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityShootBowEvent(shooter, weapon, projectile, projectileEntity, hand, drawStrength, preConsumption);
+                 if (event.isCancelled()) {
+                     event.getProjectile().remove();
+-                    return;
++                    continue;
+                 }
++                atLeastOneShootBowEventUncancelled = true;
++                // BTCCore end - cancelled-shot-keeps-ammo
+ 
+                 if (event.getProjectile() == projectileEntity.getBukkitEntity()) {
+                     if (Projectile.spawnProjectile(
+@@ -79,17 +115,44 @@ public abstract class ProjectileWeaponItem extends Item {
+                         level,
+                         projectile
+                     ).isRemoved()) {
+-                        return;
++                        continue; // BTCCore - cancelled-shot-keeps-ammo
+                     }
+                 }
+                 // CraftBukkit end
++                // BTCCore start - cancelled-shot-keeps-ammo: the shot is on its way, so the ammo goes and the sound plays
++                this.onShotAccepted(shooter, index);
++                if (!event.shouldConsumeItem() && projectileEntity instanceof AbstractArrow abstractArrow) {
++                    abstractArrow.pickup = AbstractArrow.Pickup.CREATIVE_ONLY;
++                }
++                if (event.shouldConsumeItem()) {
++                    // A plugin may have swapped the item in the hand during the event: read it again
++                    weapon = shooter.getItemInHand(hand);
++                    if (weapon.is(Items.CROSSBOW)) {
++                        net.minecraft.world.item.component.ChargedProjectiles loaded = weapon.get(DataComponents.CHARGED_PROJECTILES);
++                        if (loaded != null) { // a plugin may have emptied the crossbow during the event
++                            List<ItemStack> newProjectiles = loaded.itemCopies().collect(java.util.stream.Collectors.toCollection(ArrayList::new));
++                            newProjectiles.remove(i - (projectiles.size() - newProjectiles.size()));
++                            weapon.set(DataComponents.CHARGED_PROJECTILES, net.minecraft.world.item.component.ChargedProjectiles.ofNonEmpty(newProjectiles));
++                        }
++                    } else if (level.shouldConsumeArrow) {
++                        unrealizedDrawResult.consumeProjectilesFromPlayerInventory(i);
++                    }
++                }
++                // BTCCore end - cancelled-shot-keeps-ammo
+                 weapon.hurtAndBreak(this.getDurabilityUse(projectile), shooter, hand.asEquipmentSlot());
+                 if (weapon.isEmpty()) {
+                     break;
+                 }
+             }
+         }
++        return atLeastOneShootBowEventUncancelled; // BTCCore - cancelled-shot-keeps-ammo
++    }
++
++    // BTCCore start - cancelled-shot-keeps-ammo
++    /** Called once a shot is accepted by the event and spawned; the crossbow plays its sound here. */
++    protected void onShotAccepted(final LivingEntity shooter, final int index) {
+     }
++    // BTCCore end - cancelled-shot-keeps-ammo
+ 
+     protected int getDurabilityUse(final ItemStack projectile) {
+         return 1;
+@@ -123,6 +186,20 @@ public abstract class ProjectileWeaponItem extends Item {
+     }
+ 
+     protected static List<ItemStack> draw(final ItemStack weapon, final ItemStack projectile, final LivingEntity shooter, final boolean consume) {
++        // BTCCore start - cancelled-shot-keeps-ammo
++        return draw(weapon, projectile, shooter, consume ? ProjectileDrawingItemConsumption.IMMEDIATELY : ProjectileDrawingItemConsumption.NEVER);
++    }
++
++    protected enum ProjectileDrawingItemConsumption {
++        /** The ammo leaves the stack at once, as in vanilla. */
++        IMMEDIATELY,
++        /** The drawn stacks are copies; the caller takes the ammo from the original once the shot is accepted. */
++        MAYBE_LATER,
++        NEVER,
++    }
++
++    protected static List<ItemStack> draw(final ItemStack weapon, final ItemStack projectile, final LivingEntity shooter, final ProjectileDrawingItemConsumption consume) {
++        // BTCCore end - cancelled-shot-keeps-ammo
+         // Paper end
+         if (projectile.isEmpty()) {
+             return List.of();
+@@ -132,8 +209,9 @@ public abstract class ProjectileWeaponItem extends Item {
+         List<ItemStack> drawn = new ArrayList<>(numProjectiles);
+         ItemStack projectileCopy = projectile.copy();
+ 
++        shooter.level().shouldConsumeArrow = true; // BTCCore - cancelled-shot-keeps-ammo
+         for (int i = 0; i < numProjectiles; i++) {
+-            ItemStack drawnStack = useAmmo(weapon, i == 0 ? projectile : projectileCopy, shooter, i > 0 || !consume); // Paper
++            ItemStack drawnStack = useAmmo(weapon, i == 0 ? projectile : projectileCopy, shooter, i > 0, consume); // Paper // BTCCore - cancelled-shot-keeps-ammo
+             if (!drawnStack.isEmpty()) {
+                 drawn.add(drawnStack);
+             }
+@@ -143,20 +221,27 @@ public abstract class ProjectileWeaponItem extends Item {
+     }
+ 
+     protected static ItemStack useAmmo(final ItemStack weapon, final ItemStack projectile, final LivingEntity holder, final boolean forceInfinite) {
+-        int ammoToUse = !forceInfinite && !holder.hasInfiniteMaterials() && holder.level() instanceof ServerLevel serverLevel
++        return useAmmo(weapon, projectile, holder, forceInfinite, ProjectileDrawingItemConsumption.IMMEDIATELY); // BTCCore - cancelled-shot-keeps-ammo
++    }
++
++    // BTCCore start - cancelled-shot-keeps-ammo
++    protected static ItemStack useAmmo(final ItemStack weapon, final ItemStack projectile, final LivingEntity holder, final boolean forceInfinite, final ProjectileDrawingItemConsumption consumption) {
++        int ammoToUse = !forceInfinite && consumption != ProjectileDrawingItemConsumption.NEVER && !holder.hasInfiniteMaterials() && holder.level() instanceof ServerLevel serverLevel
+             ? EnchantmentHelper.processAmmoUse(serverLevel, weapon, projectile, 1)
+             : 0;
++        // BTCCore end - cancelled-shot-keeps-ammo
+         if (ammoToUse > projectile.getCount()) {
+             return ItemStack.EMPTY;
+         }
+ 
+         if (ammoToUse == 0) {
++            if (!forceInfinite) holder.level().shouldConsumeArrow = false; // BTCCore - cancelled-shot-keeps-ammo
+             ItemStack copy = projectile.copyWithCount(1);
+             copy.set(DataComponents.INTANGIBLE_PROJECTILE, Unit.INSTANCE);
+             return copy;
+         }
+ 
+-        ItemStack used = projectile.split(ammoToUse);
++        ItemStack used = consumption == ProjectileDrawingItemConsumption.MAYBE_LATER ? projectile.copyWithCount(ammoToUse) : projectile.split(ammoToUse); // BTCCore - cancelled-shot-keeps-ammo
+         if (projectile.isEmpty() && holder instanceof Player player) {
+             player.getInventory().removeItem(projectile);
+         }
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index 6bd708bb6c4c5439d9c5fb1cd2eb00da91ea51ae..4a35aae0382f89a80bd554d247cfa4d3455a65d2 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -178,6 +178,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     public static @Nullable BlockPos lastPhysicsProblem; // Spigot
+     public final Map<ServerExplosion.CacheKey, Float> explosionDensityCache = new java.util.HashMap<>(); // Paper - Optimize explosions
+     public java.util.ArrayDeque<net.minecraft.world.level.block.RedstoneTorchBlock.Toggle> redstoneUpdateInfos; // Paper - Faster redstone torch rapid clock removal; Move from Map in BlockRedstoneTorch to here
++    public boolean shouldConsumeArrow = true; // BTCCore - cancelled-shot-keeps-ammo: set when ammo is drawn, read by the shot of the same call on the same world thread
+ 
+     public CraftWorld getWorld() {
+         return this.world;

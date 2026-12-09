@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 9 Dec 2026 03:23:31 +0100
+Subject: [PATCH] BTC-CORE hooks: the random of enchanting tables is
+ thread-local
+
+LegacyRandomSource throws when two threads advance it at once; worlds ticking in parallel share this static. Idea of Luminol 0004 (GPL-3.0), Luminol-Custom-Archived dev/26.2 38a6a1af58b478f7507d8c5b8a2884eee9859fcb.
+
+diff --git a/net/minecraft/world/level/block/entity/EnchantingTableBlockEntity.java b/net/minecraft/world/level/block/entity/EnchantingTableBlockEntity.java
+index 22b9f70f76ff8f592359e958fa439e9806a29fcc..205df5132e9b9e1e37889cc2a1aa6c6f2aa9f861 100644
+--- a/net/minecraft/world/level/block/entity/EnchantingTableBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/EnchantingTableBlockEntity.java
+@@ -28,7 +28,7 @@ public class EnchantingTableBlockEntity extends BlockEntity implements Nameable
+     public float rot;
+     public float oRot;
+     public float tRot;
+-    private static final RandomSource RANDOM = RandomSource.create();
++    private static final RandomSource RANDOM = dev.btc.core.parallel.ThreadLocalRandomSource.INSTANCE; // BTCCore - thread-local-random-sources: a LegacyRandomSource throws when worlds ticking in parallel draw from it at once (idea of Luminol 0004)
+     private @Nullable Component name;
+ 
+     public EnchantingTableBlockEntity(final BlockPos worldPosition, final BlockState blockState) {

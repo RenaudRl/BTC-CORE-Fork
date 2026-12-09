@@ -43,10 +43,10 @@ Credits: the idea is Lithium's sleeping block entities
 smaller rewrite for hoppers only; no code is copied from them.
 
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 80a759d4e2d6b452a5b2408f530978b4341de4e5..468dd4ea901beadd5faefde3103669df4ee8abf9 100644
+index 2a7c7fbd8198fe5306c1f67ddbfb71591fc2939c..380cfd89839d48f1c0565e6f1b0e956baa6ab035 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
-@@ -1478,6 +1478,14 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+@@ -1481,6 +1481,14 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
          entity.postTick(); // CraftBukkit
          } else {entity.inactiveTick();} // Paper - EAR 2
          profiler.pop();
@@ -62,7 +62,7 @@ index 80a759d4e2d6b452a5b2408f530978b4341de4e5..468dd4ea901beadd5faefde3103669df
          for (Entity passenger : entity.getPassengers()) {
              this.tickPassenger(entity, passenger, isActive); // Paper - EAR 2
 diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
-index bc58a3766ccb20fa82b3066bc3dca2e62cd7e2cd..bc77e455b8b548d0d2137d932fd12569fd7efe0c 100644
+index 322f400c80cd5b7671894ce3f5427bfe87bf1f52..6bd708bb6c4c5439d9c5fb1cd2eb00da91ea51ae 100644
 --- a/net/minecraft/world/level/Level.java
 +++ b/net/minecraft/world/level/Level.java
 @@ -167,6 +167,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
@@ -86,10 +86,10 @@ index c2d18458ce81c2d1523b3cf932e3c133c75b6f3f..718870c3490e39be6f4f2d8732b9d76a
      }
  
 diff --git a/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java b/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java
-index 2624bb1dbdc2dbf09ce5d1f0867cfa6722f32f0c..8cce8135b57b8e89dc40c44991b323e5c58e09ee 100644
+index f72a3c3a0a7a012608a1748388dec651ca813da0..2a2f5ad72d1a5a13b55b48da7e15a9b04e8fc66d 100644
 --- a/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java
-@@ -426,6 +426,7 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
+@@ -431,6 +431,7 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
              this.cookingTimer = 0;
              this.setChanged();
          }
@@ -98,10 +98,10 @@ index 2624bb1dbdc2dbf09ce5d1f0867cfa6722f32f0c..8cce8135b57b8e89dc40c44991b323e5
  
      @Override
 diff --git a/net/minecraft/world/level/block/entity/BlockEntity.java b/net/minecraft/world/level/block/entity/BlockEntity.java
-index 0a809700e88ba8753eec7579985a7995b7f4920d..b676fdc0c0a94a14ca6d210f908aa460b88fed2c 100644
+index edf27738266db249d07544c705c24db154b26fe3..cb4f24b29245a065420f4fc0d442171111c67a33 100644
 --- a/net/minecraft/world/level/block/entity/BlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/BlockEntity.java
-@@ -217,6 +217,7 @@ public abstract class BlockEntity implements DebugValueSource, TypedInstance<Blo
+@@ -218,6 +218,7 @@ public abstract class BlockEntity implements DebugValueSource, TypedInstance<Blo
  
      protected static void setChanged(final Level level, final BlockPos worldPosition, final BlockState blockState) {
          level.blockEntityChanged(worldPosition);
@@ -110,7 +110,7 @@ index 0a809700e88ba8753eec7579985a7995b7f4920d..b676fdc0c0a94a14ca6d210f908aa460
              level.updateNeighbourForOutputSignal(worldPosition, blockState.getBlock());
          }
 diff --git a/net/minecraft/world/level/block/entity/HopperBlockEntity.java b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
-index 76fd9436b6729efc8da4baf17ee4963618be7a27..84e799f01ef7e48efe7a7f8cc3c3501564807d95 100644
+index f62dd36455c90a514900c0bb50b971fcf8d15d98..cc926107ccb347b3c60b0b87c83b97ca99663860 100644
 --- a/net/minecraft/world/level/block/entity/HopperBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
 @@ -38,6 +38,22 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
@@ -177,7 +177,7 @@ index 76fd9436b6729efc8da4baf17ee4963618be7a27..84e799f01ef7e48efe7a7f8cc3c35015
          }
      }
  
-@@ -335,6 +359,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+@@ -337,6 +361,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
              level.hopperFlags.skipPushModeEventFire = true; // BTCCore - parallel-world-ticking
          }
          if (!result) {
@@ -185,7 +185,7 @@ index 76fd9436b6729efc8da4baf17ee4963618be7a27..84e799f01ef7e48efe7a7f8cc3c35015
              applyCooldown(hopper);
              return null;
          }
-@@ -358,6 +383,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+@@ -360,6 +385,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
              level.hopperFlags.skipPullModeEventFire = true; // BTCCore - parallel-world-ticking
          }
          if (!result) {
@@ -193,7 +193,7 @@ index 76fd9436b6729efc8da4baf17ee4963618be7a27..84e799f01ef7e48efe7a7f8cc3c35015
              applyCooldown(hopper);
              return null;
          }
-@@ -434,6 +460,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+@@ -421,6 +447,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
          if (container == null) {
              return false;
          }
@@ -201,15 +201,15 @@ index 76fd9436b6729efc8da4baf17ee4963618be7a27..84e799f01ef7e48efe7a7f8cc3c35015
  
          Direction direction = self.facing.getOpposite();
          if (isFullContainer(container, direction)) {
-@@ -492,6 +519,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+@@ -511,6 +538,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
          BlockState blockState = level.getBlockState(blockPos);
          Container container = getSourceContainer(level, hopper, blockPos, blockState);
          if (container != null) {
 +            if (container instanceof net.minecraft.world.entity.Entity && hopper instanceof HopperBlockEntity blockEntity) blockEntity.btc$keepAwake = true; // BTCCore - performance.sleeping-block-entities
              Direction direction = Direction.DOWN;
              level.hopperFlags.skipPullModeEventFire = level.hopperFlags.skipHopperEvents; // Paper - Perf: Optimize Hoppers // BTCCore - parallel-world-ticking
- 
-@@ -535,6 +563,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+             final long disallowedSlots = callPrepareTransferEvent(level, container, hopper, false); // Paper - Add PrepareHopperTransferEvent
+@@ -556,6 +584,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
              getInventory(container), (org.bukkit.entity.Item) entity.getBukkitEntity() // Paper - Perf: Optimize Hoppers; use getInventory() to avoid snapshot creation
          );
          if (!event.callEvent()) {

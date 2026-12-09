@@ -18,10 +18,10 @@ multithreaded tracker (peaches94, GPL-3.0), https://github.com/Bloom-host/Petal.
 DivineMC's off-thread sendChanges phase is not ported.
 
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 4929ac9cdfe22a98343baa0da8a09676218ee5e7..908940bd647557c65e0a1eee94932b75b8d7ef38 100644
+index 05ee5f606675402b474c166b00541d5db24e3ed6..42fbe7b207868a594b539062486a6c2755161334 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
-@@ -1077,6 +1077,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+@@ -1080,6 +1080,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
          // Paper end - rewrite chunk system
          // Paper start - Improved watchdog support - move final shutdown items here
          Util.shutdownExecutors();

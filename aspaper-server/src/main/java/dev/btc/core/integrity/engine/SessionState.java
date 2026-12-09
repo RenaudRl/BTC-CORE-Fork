@@ -29,7 +29,7 @@ import java.util.Optional;
 final class SessionState {
 
     /** The session's entity-interaction counter, allocated once with the session. */
-    private final BurstWindow interactBurst;
+    private BurstWindow interactBurst;
 
     /** What this client did inside its current tick (16.7). */
     private final ClientTickLedger ticks;
@@ -66,6 +66,30 @@ final class SessionState {
 
     BurstWindow interactBurst() {
         return interactBurst;
+    }
+
+    /**
+     * The interaction window for a threshold widened by {@code margin}. The platform is bound after the
+     * session may have been created, so a window built for another threshold is replaced (its history is
+     * dropped: it happens once, when the binding arrives).
+     */
+    BurstWindow interactBurst(final InteractBurst.Settings settings, final int margin) {
+        if (interactBurst.threshold() != BurstWindow.clampThreshold(settings.threshold() + margin)) {
+            interactBurst = settings.newWindow(margin);
+        }
+        return interactBurst;
+    }
+
+    /** Consecutive judged ticks in which the client claimed ground the server does not see. */
+    private int fallRun;
+
+    /** Counts one more disagreeing tick and returns how many in a row there now are. */
+    int fallDisagreed() {
+        return ++fallRun;
+    }
+
+    void fallAgreed() {
+        fallRun = 0;
     }
 
     ClientTickLedger ticks() {
@@ -372,6 +396,7 @@ final class SessionState {
     void forgetPosition() {
         hasLastPosition = false;
         momentumKnown = false;
+        fallRun = 0;
         lastDx = 0;
         lastDy = 0;
         lastDz = 0;

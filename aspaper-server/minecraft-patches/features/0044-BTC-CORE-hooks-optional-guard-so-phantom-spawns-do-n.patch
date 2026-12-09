@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 9 Dec 2026 03:41:08 +0100
+Subject: [PATCH] BTC-CORE hooks: optional guard so phantom spawns do not load
+ chunks
+
+Ported from Leaf 0062 (Gale, MultiPaper PureGero, GPL-3.0-only), Leaf dde98e918ab9338fde5c14467c7e0522e4bd9dae; gated by performance.chunk-load-guards.phantom-spawns.
+
+diff --git a/net/minecraft/world/level/levelgen/PhantomSpawner.java b/net/minecraft/world/level/levelgen/PhantomSpawner.java
+index 9900096652c6a3c114b31fb6813a791ba5021db4..53e8958657d1f5d31c0db7b611a26c6075a1e6f9 100644
+--- a/net/minecraft/world/level/levelgen/PhantomSpawner.java
++++ b/net/minecraft/world/level/levelgen/PhantomSpawner.java
+@@ -52,8 +52,11 @@ public class PhantomSpawner implements CustomSpawner {
+                                             BlockPos spawnPos = playerPos.above(20 + random.nextInt(15))
+                                                 .east(-10 + random.nextInt(21))
+                                                 .south(-10 + random.nextInt(21));
+-                                            BlockState blockState = level.getBlockState(spawnPos);
+-                                            FluidState fluidState = level.getFluidState(spawnPos);
++                                            // BTCCore start - chunk-load-guards.phantom-spawns: no chunk is loaded to read the spot (MultiPaper via Gale, Leaf 0062, GPL-3.0)
++                                            BlockState blockState = dev.btc.core.performance.ChunkLoadGuards.phantomSpawnState(level, spawnPos);
++                                            if (blockState == null) continue;
++                                            FluidState fluidState = blockState.getFluidState();
++                                            // BTCCore end - chunk-load-guards.phantom-spawns
+                                             if (NaturalSpawner.isValidEmptySpawnBlock(level, spawnPos, blockState, fluidState, EntityTypes.PHANTOM)) {
+                                                 SpawnGroupData groupData = null;
+                                                 int groupSize = 1 + random.nextInt(difficulty.getDifficulty().getId() + 1);

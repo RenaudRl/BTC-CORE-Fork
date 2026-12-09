@@ -7,10 +7,10 @@ Subject: [PATCH] BTC-CORE hooks: a change in either half of a double chest
 performance.sleeping-block-entities: a double chest is one inventory (CompoundContainer). A write into one half (CraftInventory, a hopper) called setChanged on that half only, and woke only the hoppers around it; a hopper under the other half pulls from both halves and stayed asleep. BlockEntity#setChanged now also wakes the six positions around the connected half. Off: not reached.
 
 diff --git a/net/minecraft/world/level/block/entity/BlockEntity.java b/net/minecraft/world/level/block/entity/BlockEntity.java
-index b676fdc0c0a94a14ca6d210f908aa460b88fed2c..520f949c2cd86f86a6b2fc0e1534b9739753ffc1 100644
+index cb4f24b29245a065420f4fc0d442171111c67a33..5bbf05820574888a69d86a6316ea4faa2d75d34f 100644
 --- a/net/minecraft/world/level/block/entity/BlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/BlockEntity.java
-@@ -217,7 +217,15 @@ public abstract class BlockEntity implements DebugValueSource, TypedInstance<Blo
+@@ -218,7 +218,15 @@ public abstract class BlockEntity implements DebugValueSource, TypedInstance<Blo
  
      protected static void setChanged(final Level level, final BlockPos worldPosition, final BlockState blockState) {
          level.blockEntityChanged(worldPosition);

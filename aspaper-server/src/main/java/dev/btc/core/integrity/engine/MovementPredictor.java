@@ -84,10 +84,10 @@ final class MovementPredictor {
      * block-edge cases where the client and the server disagree by a hair about the friction under
      * the feet. A guess to be replaced by the measurement of 4.1.
      */
-    static final double HORIZONTAL_UNCERTAINTY = 0.05;
+    static final double HORIZONTAL_UNCERTAINTY = IntegrityThresholds.DEFAULT_SPEED_UNCERTAINTY;
 
     /** Slack on the vertical bound, same status as {@link #HORIZONTAL_UNCERTAINTY}. */
-    static final double VERTICAL_UNCERTAINTY = 0.03;
+    static final double VERTICAL_UNCERTAINTY = IntegrityThresholds.DEFAULT_FLY_UNCERTAINTY;
 
     /** A divergence between what the client claimed and what the bound allowed. */
     record Divergence(CheckId check, double amount, String detail) {}
@@ -111,6 +111,18 @@ final class MovementPredictor {
     static Judgement judge(final SessionState state, final MovementContext context,
                            final double x, final double y, final double z,
                            final boolean claimedOnGround, final long nowNanos) {
+        return judge(state, context, x, y, z, claimedOnGround, nowNanos,
+            HORIZONTAL_UNCERTAINTY, VERTICAL_UNCERTAINTY);
+    }
+
+    /**
+     * As above, with the slack on each bound given: the threshold of {@code anticheat.yml}, a platform's
+     * margin included.
+     */
+    static Judgement judge(final SessionState state, final MovementContext context,
+                           final double x, final double y, final double z,
+                           final boolean claimedOnGround, final long nowNanos,
+                           final double horizontalUncertainty, final double verticalUncertainty) {
         final List<Divergence> divergences = new ArrayList<>(2);
         final PlayerLimits limits = asTheClientSprints(context.limits(), state);
         if (limits.inVehicle()) {
@@ -130,7 +142,7 @@ final class MovementPredictor {
             final double dz = z - state.lastZ();
             final double moved = Math.sqrt(dx * dx + dz * dz);
             final double bound = horizontalBound(state, limits, impulses, y - state.lastY() > 0);
-            if (moved > bound + HORIZONTAL_UNCERTAINTY) {
+            if (moved > bound + horizontalUncertainty) {
                 divergences.add(new Divergence(SPEED, moved - bound, String.format(Locale.ROOT,
                     "moved %.3f blocks horizontally, bound %.3f (speed attribute %.3f, %s%s)%s",
                     moved, bound, limits.movementSpeed(), groundOrAir(state), impulses.describe(), trace)));
@@ -144,7 +156,7 @@ final class MovementPredictor {
         if (momentumKnown && !verticalFree && !state.lastVerticalFree()) {
             final double dy = y - state.lastY();
             final double bound = verticalBound(state, limits, impulses);
-            if (dy > bound + VERTICAL_UNCERTAINTY) {
+            if (dy > bound + verticalUncertainty) {
                 divergences.add(new Divergence(FLY, dy - bound, String.format(Locale.ROOT,
                     "rose %.3f blocks, bound %.3f (last dy %.3f, %s%s)%s",
                     dy, bound, state.lastDy(), groundOrAir(state), impulses.describe(), trace)));
