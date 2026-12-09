@@ -2,7 +2,7 @@
 
 > Genere par `scripts/check-btccore-patches.py --markdown`. Ne pas editer a la main.
 
-**337 hooks** repartis sur 146 fichiers.
+**363 hooks** repartis sur 162 fichiers.
 
 Les hooks sont des patches Paperweight appliques par `git am`. Un hook qui ne s'applique plus fait echouer le build ; il n'y a plus de no-op silencieux.
 
@@ -214,7 +214,7 @@ Les hooks sont des patches Paperweight appliques par `git am`. Un hook qui ne s'
 | `ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java` | 2 | performance.network.shared-chunk-packets: read once, the window opened is the window closed, performance.network.shared-chunk-packets: players sent the same chunk in this pass share its packet, performance.network.shared-chunk-packets, performance.network.shared-chunk-packets: nothing is kept past the pass, so a block changed later is never in a packet built earlier |
 | `net/minecraft/server/level/ServerLevel.java` | 1 | performance.network.shared-chunk-packets: the chunk packets built during one pass of the player chunk loader, empty and never opened with the option off |
 | `net/minecraft/server/network/PlayerChunkSender.java` | 1 | performance.network.shared-chunk-packets: never a packet Anti-Xray rewrites for this player; the window is only ever open with the option on |
-| `net/minecraft/world/level/chunk/LevelChunk.java` | 1 | performance.network.shared-chunk-packets: changed inside the pass (a listener of PlayerChunkLoadEvent, of a chunk that loads) - the next player is sent a packet built after the change; one field compared with the current thread otherwise |
+| `net/minecraft/world/level/chunk/LevelChunk.java` | 1 | performance.network.shared-chunk-packets: changed inside the pass (a listener of PlayerChunkLoadEvent, of a chunk that loads) - the next player is sent a packet built after the change; one static boolean test when the option is off (the window is only opened with it on) |
 
 ## `aspaper-server/minecraft-patches/features/0024-BTC-CORE-hooks-world-freeze-at-rest.patch`
 
@@ -222,6 +222,54 @@ Les hooks sont des patches Paperweight appliques par `git am`. Un hook qui ne s'
 |---|---|---|
 | `net/minecraft/server/MinecraftServer.java` | 1 | world.freeze-at-rest: a world with no player, no ticket and no chunk loaded for long enough does not tick; off = one static boolean read |
 | `net/minecraft/server/level/ServerLevel.java` | 1 | world.freeze-at-rest: how long this world has had nothing in it, never asked with the option off |
+
+## `aspaper-server/minecraft-patches/features/0025-BTC-CORE-hooks-sleeping-hoppers.patch`
+
+| Fichier | Hunks | Options btccore.yml |
+|---|---|---|
+| `net/minecraft/server/level/ServerLevel.java` | 1 | performance.sleeping-block-entities: an item or a container entity that moved (or is new) wakes the hoppers that could reach it; off = one static boolean read, performance.sleeping-block-entities |
+| `net/minecraft/world/level/Level.java` | 1 | performance.sleeping-block-entities: the sleeping hoppers of this world, empty and never asked with the option off |
+| `net/minecraft/world/level/block/HopperBlock.java` | 1 | performance.sleeping-block-entities: a container placed above or in front, a block removed from over the bowl |
+| `net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java` | 1 | performance.sleeping-block-entities: fuel and output written without setChanged (CraftInventory#setItem) still wake the hoppers around |
+| `net/minecraft/world/level/block/entity/BlockEntity.java` | 1 | performance.sleeping-block-entities: a container changed, the hoppers around it may have work again; off = one static boolean read |
+| `net/minecraft/world/level/block/entity/HopperBlockEntity.java` | 9 | performance.sleeping-block-entities, performance.sleeping-block-entities: written from outside (CraftInventory#setItem, another hopper, a plugin), performance.sleeping-block-entities: turned or powered, performance.sleeping-block-entities: replaces the throttle below when on, performance.sleeping-block-entities: nothing moved and nothing refused = sleep until woken, performance.sleeping-block-entities: a refusal may be lifted without any change around, performance.sleeping-block-entities: a cart's contents change without telling anyone |
+
+## `aspaper-server/minecraft-patches/features/0026-BTC-CORE-hooks-warm-worlds-make-up-for-skipped-ticks.patch`
+
+| Fichier | Hunks | Options btccore.yml |
+|---|---|---|
+| `net/minecraft/server/level/ServerChunkCache.java` | 1 | world.freeze-at-rest.warm: the random ticks of the skipped ticks, drawn now; off = one static boolean read |
+| `net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java` | 1 | world.freeze-at-rest.warm: a lit furnace runs its tick once more per skipped tick of its world, world.freeze-at-rest.warm |
+
+## `aspaper-server/minecraft-patches/features/0027-BTC-CORE-hooks-sleeping-hoppers-keep-their-counters-.patch`
+
+| Fichier | Hunks | Options btccore.yml |
+|---|---|---|
+| `net/minecraft/world/level/block/entity/HopperBlockEntity.java` | 1 | performance.sleeping-block-entities, performance.sleeping-block-entities: after the two counters, kept as if awake - a hopper pushing into this one reads tickedGameTime, and the first transfer once woken is on the vanilla beat |
+
+## `aspaper-server/minecraft-patches/features/0028-BTC-CORE-hooks-a-sleeping-hopper-retries-every-wake-.patch`
+
+| Fichier | Hunks | Options btccore.yml |
+|---|---|---|
+| `net/minecraft/world/level/block/entity/HopperBlockEntity.java` | 1 | performance.sleeping-block-entities: after the two counters, kept as if awake - a hopper pushing into this one reads tickedGameTime, and the first transfer once woken is on the vanilla beat, performance.sleeping-block-entities |
+
+## `aspaper-server/minecraft-patches/features/0029-BTC-CORE-hooks-a-change-in-either-half-of-a-double-c.patch`
+
+| Fichier | Hunks | Options btccore.yml |
+|---|---|---|
+| `net/minecraft/world/level/block/entity/BlockEntity.java` | 1 | performance.sleeping-block-entities: a container changed, the hoppers around it may have work again; off = one static boolean read, performance.sleeping-block-entities |
+
+## `aspaper-server/minecraft-patches/features/0030-BTC-CORE-hooks-an-item-or-a-cart-pushed-by-a-piston-.patch`
+
+| Fichier | Hunks | Options btccore.yml |
+|---|---|---|
+| `net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java` | 1 | performance.sleeping-block-entities: moved outside its own tick, whose test compares with a position already realigned, performance.sleeping-block-entities |
+
+## `aspaper-server/minecraft-patches/features/0034-BTC-CORE-hooks-FreedomChat-never-refuses-unsigned-ch.patch`
+
+| Fichier | Hunks | Options btccore.yml |
+|---|---|---|
+| `net/minecraft/server/dedicated/DedicatedServer.java` | 1 | FreedomChat: with prevent-chat-reports no chat session is ever registered, so enforcing would refuse every message ("missing profile public key") |
 
 ## `aspaper-server/paper-patches/features/0007-BTC-CORE-hooks.patch`
 
@@ -249,6 +297,24 @@ Les hooks sont des patches Paperweight appliques par `git am`. Un hook qui ne s'
 | `src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java` | 1 | parallel-world-ticking: asked by a world thread, the main thread respawns the player once every world has ticked, if it is still dead and online then |
 | `src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java` | 2 | parallel-world-ticking |
 | `src/main/java/org/spigotmc/WatchdogThread.java` | 1 | parallel-world-ticking |
+
+## `aspaper-server/paper-patches/features/0012-BTC-CORE-hooks-loaded-worlds-listed-by-CraftServer-i.patch`
+
+| Fichier | Hunks | Options btccore.yml |
+|---|---|---|
+| `src/main/java/org/bukkit/craftbukkit/CraftServer.java` | 2 | already out since its unload event, unless nothing listened to it, zones, island catch-up: every world that enters Bukkit, with or without its load event |
+
+## `aspaper-server/paper-patches/features/0013-BTC-CORE-hooks-zones-of-a-plugin-swept-by-the-server.patch`
+
+| Fichier | Hunks | Options btccore.yml |
+|---|---|---|
+| `src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java` | 2 | zones: its onEnable may register again, zones: its zones go, and none is taken from now on, from any thread, its own onDisable included |
+
+## `aspaper-server/paper-patches/features/0014-BTC-CORE-hooks-paper-reload-applies-btccore.yml-s-pa.patch`
+
+| Fichier | Hunks | Options btccore.yml |
+|---|---|---|
+| `src/main/java/io/papermc/paper/configuration/PaperConfigurations.java` | 1 | — |
 
 ## `aspaper-api/paper-patches/features/0002-BTC-CORE-hooks.patch`
 

@@ -22,7 +22,7 @@
 +//    }
  }
  
- tasks.generateDevelopmentBundle {
+ paperCheckstyle {
 @@ -86,7 +_,19 @@
      }
  }
@@ -51,7 +51,7 @@
 -    implementation(project(":paper-api"))
 +    implementation(project(":aspaper-api")) //ASP
 +    implementation(project(":core")) //ASP
-     implementation(platform("ca.spottedleaf.leafpile:bom:1.2.4"))
+     implementation(platform("ca.spottedleaf.leafpile:bom:1.3.3"))
      implementation("ca.spottedleaf.leafpile:common")
      implementation("ca.spottedleaf.leafpile:concurrentutil")
 @@ -141,6 +_,13 @@

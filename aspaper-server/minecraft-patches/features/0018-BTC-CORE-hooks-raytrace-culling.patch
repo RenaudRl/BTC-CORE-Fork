@@ -45,7 +45,7 @@ index 3e795fc364ee6718f5168b11fc15f67ef90945bc..06878ce1e3863c2261813ce33b03ab7c
          }
  
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index e0bfd12d68510c1c1319ecf8621489aaf1e9aa51..9ded8d82e6d92033ab2b9ef922696024e29d1004 100644
+index 4792362244e1ed495ad75b844a1623c39d153a2c..570c3881d06f764b726ba16b57eabc711a1f705e 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -200,6 +200,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -56,7 +56,7 @@ index e0bfd12d68510c1c1319ecf8621489aaf1e9aa51..9ded8d82e6d92033ab2b9ef922696024
      private final ServerWaypointManager waypointManager;
      private EnvironmentAttributeSystem environmentAttributes;
      // Paper - rewrite chunk system
-@@ -852,6 +853,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+@@ -854,6 +855,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
  
      public void tick(final BooleanSupplier haveTime) {
          this.btcRedstoneCompiler.tick(); //BTCCore - redstone compiler
@@ -65,7 +65,7 @@ index e0bfd12d68510c1c1319ecf8621489aaf1e9aa51..9ded8d82e6d92033ab2b9ef922696024
          this.handlingTick = true;
          this.environmentAttributes().invalidateTickCache();
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 252e6f432221742fd7a7936b3f0715358b265f46..43de9e9341fa4f7ba75f2f316aa683e711495eb1 100644
+index dc1a66cba126786976e5f05f714fa6386c20e39a..91ebd7600e7912b5f5f2d82f8437f2e2d60ff279 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -257,6 +257,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc

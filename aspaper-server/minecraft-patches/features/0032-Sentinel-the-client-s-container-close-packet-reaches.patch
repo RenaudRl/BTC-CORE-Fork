@@ -6,7 +6,7 @@ Subject: [PATCH] Sentinel: the client's container close packet reaches the
 
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 43de9e9341fa4f7ba75f2f316aa683e711495eb1..5c9f5e5d4a52369740abc8bf25ed229e6ddcdb30 100644
+index 91ebd7600e7912b5f5f2d82f8437f2e2d60ff279..09f5c01534221df8c9ccba0c5ebad5726e10e2f2 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -697,6 +697,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -22,10 +22,10 @@ index 43de9e9341fa4f7ba75f2f316aa683e711495eb1..5c9f5e5d4a52369740abc8bf25ed229e
  
      public void initInventoryMenu() {
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index edfb309052f041f6296d851a07c257b0cb863efb..3a943a52d07950899aebab58e19f9445f73c0261 100644
+index 0913d6eb5e5b193032421355e2c6a6d03047f9b5..bb6b9f52eae034e5eed2b03141a3cb07b135429d 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-@@ -3174,6 +3174,11 @@ public class ServerGamePacketListenerImpl
+@@ -3186,6 +3186,11 @@ public class ServerGamePacketListenerImpl
      public void handleContainerClose(ServerboundContainerClosePacket packet, org.bukkit.event.inventory.InventoryCloseEvent.Reason reason) {
          // Paper end - Inventory close reason
          PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());

@@ -32,7 +32,7 @@ Nothing here encodes a packet once for several players: the packet object
 is shared, as before, and each connection encodes it.
 
 diff --git a/net/minecraft/network/Connection.java b/net/minecraft/network/Connection.java
-index 936200d7620e1fe83eb45ddbcff86b6b6ecaab8f..cd1ae64448fec64dc8956c3fdd2344a37866cc26 100644
+index 76596e87945f0b95af8032338a64817a8faed4d0..491dfd1a3f0af8cc643f3563a6dda33a46113793 100644
 --- a/net/minecraft/network/Connection.java
 +++ b/net/minecraft/network/Connection.java
 @@ -497,6 +497,12 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
@@ -64,10 +64,10 @@ index 1428ce80e8316a24cfca7b6aafdea8588a5a790e..daf52ae38be038bbbb8478167f79f635
              writeSlow(output, value);
          }
 diff --git a/net/minecraft/server/level/ServerEntity.java b/net/minecraft/server/level/ServerEntity.java
-index e46f95b19da1c14f240ec6697f22b5e220e0a835..57ef95f567b2d760ae976ba8aa47a36f3a84d5c0 100644
+index 48eaad3bf8093d921812a126a9414b23d1fd5bf8..89208b1bb924ab19078e54b5b1f8eef59df4db38 100644
 --- a/net/minecraft/server/level/ServerEntity.java
 +++ b/net/minecraft/server/level/ServerEntity.java
-@@ -190,9 +190,18 @@ public class ServerEntity {
+@@ -193,9 +193,18 @@ public class ServerEntity {
                      packet = this.createMovePacket(position, yRotn, xRotn, shouldSendPosition, shouldSendRotation);
                  }
  
@@ -87,7 +87,7 @@ index e46f95b19da1c14f240ec6697f22b5e220e0a835..57ef95f567b2d760ae976ba8aa47a36f
                      if (diff > 1.0E-7 || diff > 0.0 && movement.lengthSqr() == 0.0) {
                          this.lastSentMovement = movement;
                          if (this.entity instanceof AbstractHurtingProjectile projectile) {
-@@ -205,7 +214,14 @@ public class ServerEntity {
+@@ -208,7 +217,14 @@ public class ServerEntity {
                                          )
                                      )
                                  );

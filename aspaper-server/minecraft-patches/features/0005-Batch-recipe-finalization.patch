@@ -10,7 +10,7 @@ single-recipe behavior, but provide an explicit batch boundary for the
 Bukkit server adapter.
 
 diff --git a/net/minecraft/world/item/crafting/RecipeManager.java b/net/minecraft/world/item/crafting/RecipeManager.java
-index aa475269a93334f06c4fc30691b72400fbecde16..f61ce4ae33d9fe87435507b1bca3f7a17fb1141b 100644
+index caf8fa7efc096b2deddc5b848cba00c439df6ac9..e245b236396950a7c6958b51db8026260a268ad3 100644
 --- a/net/minecraft/world/item/crafting/RecipeManager.java
 +++ b/net/minecraft/world/item/crafting/RecipeManager.java
 @@ -53,6 +53,8 @@ public class RecipeManager implements RecipeAccess {
@@ -44,7 +44,7 @@ index aa475269a93334f06c4fc30691b72400fbecde16..f61ce4ae33d9fe87435507b1bca3f7a1
      public void finalizeRecipeLoading() {
          this.learnableRecipes = this.recipes.values().stream().filter(r -> !r.value().isSpecial()).toList(); // Paper - refresh learnable recipes after runtime recipe changes
          if (this.enabledFlags != null) {
-@@ -203,7 +214,9 @@ public class RecipeManager implements RecipeAccess {
+@@ -200,7 +211,9 @@ public class RecipeManager implements RecipeAccess {
      public boolean removeRecipe(ResourceKey<Recipe<?>> id) {
          boolean removed = this.recipes.removeRecipe(id);
          if (removed) {
@@ -55,7 +55,7 @@ index aa475269a93334f06c4fc30691b72400fbecde16..f61ce4ae33d9fe87435507b1bca3f7a1
          }
  
          return removed;
-@@ -211,7 +224,9 @@ public class RecipeManager implements RecipeAccess {
+@@ -208,7 +221,9 @@ public class RecipeManager implements RecipeAccess {
  
      public void clearRecipes() {
          this.recipes = RecipeMap.createEmpty();
