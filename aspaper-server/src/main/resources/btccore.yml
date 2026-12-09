@@ -480,6 +480,7 @@ performance:
   # on. Each guard changes what happens next to an unloaded chunk, so each is its own switch.
   chunk-load-guards:
     zombie-reinforcements: false   # A zombie calling for help does not try spots in unloaded chunks (Paper#11175, via Leaf).
+    phantom-spawns: false          # A phantom spawn attempt above a player is dropped when its spot lies in an unloaded chunk (MultiPaper, via Gale and Leaf).
 
   # Network lot: one switch per element, each off until its bench says otherwise. The packet
   # object is what is shared between players, never its encoded bytes (CraftEngine and
