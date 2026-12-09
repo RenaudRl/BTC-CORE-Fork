@@ -11,6 +11,7 @@ import dev.btc.core.api.integrity.IntegrityAPI.TeleportKind;
 import dev.btc.core.api.integrity.IntegrityAPI.ViolationEvent;
 import dev.btc.core.integrity.CheckRegistry;
 import dev.btc.core.integrity.ExemptionRegistry;
+import dev.btc.core.integrity.PlatformRegistry;
 import dev.btc.core.integrity.SentinelHooks;
 import dev.btc.core.integrity.engine.ReachCheck.Box;
 import dev.btc.core.integrity.engine.ReachCheck.ReachContext;
@@ -581,6 +582,13 @@ class SentinelEngineTest {
     /** Records what the engine would have told the server. */
     static final class Recorder implements ServerAdapter {
         ClientPlatform platform = ClientPlatform.JAVA;
+
+        /**
+         * When set, the platform of a session is read here, as {@code BukkitServerAdapter} reads it in production:
+         * the contexts handed to the engine carry it, and {@link #platform} is ignored.
+         */
+        PlatformRegistry registry;
+        String name = "Tester";
         final List<ViolationEvent> violations = new ArrayList<>();
         final List<String> journal = new ArrayList<>();
         final List<String> verbose = new ArrayList<>();
@@ -592,7 +600,7 @@ class SentinelEngineTest {
 
         @Override
         public Optional<String> playerName(UUID player) {
-            return Optional.of("Tester");
+            return Optional.of(name);
         }
 
         @Override
@@ -612,13 +620,15 @@ class SentinelEngineTest {
                                                          double x, double y, double z) {
             double[] probe = {fromX, fromZ, x, y, z};
             probes.add(probe);
-            return movementAt != null ? movementAt.apply(probe) : movement;
+            Optional<MovementContext> read = movementAt != null ? movementAt.apply(probe) : movement;
+            return registry == null ? read : read.map(context -> context.withPlatform(registry.platformOf(player)));
         }
 
         @Override
         public Optional<ReachContext> reachContext(UUID player, int targetEntityId, long roundTripNanos) {
             roundTripsSeen.add(roundTripNanos);
-            return reach;
+            return registry == null ? reach : reach.map(c -> new ReachContext(c.eyeX(), c.eyeY(), c.eyeZ(),
+                c.targetBoxes(), c.maxReach(), c.targetIgnored(), registry.platformOf(player), c.roundTripMillis()));
         }
 
         /** The container the Recorder says the player has open; 0 is their own inventory. */
@@ -668,7 +678,7 @@ class SentinelEngineTest {
 
         @Override
         public ClientPlatform platformOf(UUID player) {
-            return platform;
+            return registry == null ? platform : registry.platformOf(player);
         }
 
         @Override

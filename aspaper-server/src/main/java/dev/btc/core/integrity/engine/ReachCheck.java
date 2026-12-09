@@ -34,7 +34,7 @@ final class ReachCheck {
      * on the attacker's client, and the half tick between two history samples. The raw distance
      * goes into the journal so 4.1 can re-threshold from it without re-measuring.
      */
-    static final double REACH_UNCERTAINTY = 0.3;
+    static final double REACH_UNCERTAINTY = IntegrityThresholds.DEFAULT_REACH_UNCERTAINTY;
 
     /** An axis-aligned box, as the server has it or had it. */
     record Box(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
@@ -96,11 +96,16 @@ final class ReachCheck {
     }
 
     static Optional<Divergence> judge(final ReachContext context) {
+        return judge(context, REACH_UNCERTAINTY);
+    }
+
+    /** {@code uncertainty} is the slack on the granted reach: the threshold, a platform's margin included. */
+    static Optional<Divergence> judge(final ReachContext context, final double uncertainty) {
         if (context.targetIgnored()) {
             return Optional.empty();
         }
         final double distance = context.distanceToTarget();
-        final double bound = context.maxReach() + REACH_UNCERTAINTY;
+        final double bound = context.maxReach() + uncertainty;
         if (distance <= bound) {
             return Optional.empty();
         }
@@ -110,6 +115,6 @@ final class ReachCheck {
                 context.roundTripMillis(), context.targetBoxes().size());
         return Optional.of(new Divergence(REACH, distance - context.maxReach(), String.format(Locale.ROOT,
             "attacked from %.3f blocks, reach granted %.3f (+%.2f slack; %s)",
-            distance, context.maxReach(), REACH_UNCERTAINTY, compensation)));
+            distance, context.maxReach(), uncertainty, compensation)));
     }
 }

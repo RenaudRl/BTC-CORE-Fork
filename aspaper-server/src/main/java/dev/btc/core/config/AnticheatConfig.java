@@ -1,5 +1,7 @@
 package dev.btc.core.config;
 
+import dev.btc.core.integrity.engine.BedrockPolicy;
+import dev.btc.core.integrity.engine.IntegrityThresholds;
 import dev.btc.core.playerdata.SaveAlignment;
 import dev.btc.core.security.admin.OpLock;
 import dev.btc.core.security.exploit.DeterministicChecks;
@@ -123,6 +125,28 @@ public final class AnticheatConfig {
     public static InteractBurst.Mode tickEndFloodMode = InteractBurst.Mode.OBSERVE;
     public static int tickEndBurst = 40;
 
+    // Thresholds of the stage-1 checks, for a Java client (task 3.6). Defaults are the former Java constants.
+    public static double timerViolationMillis = IntegrityThresholds.DEFAULT_TIMER_VIOLATION_MILLIS;
+    public static double timerMaxDebtMillis = IntegrityThresholds.DEFAULT_TIMER_MAX_DEBT_MILLIS;
+    public static double arrivalTolerance = IntegrityThresholds.DEFAULT_ARRIVAL_TOLERANCE;
+    public static double speedUncertainty = IntegrityThresholds.DEFAULT_SPEED_UNCERTAINTY;
+    public static double flyUncertainty = IntegrityThresholds.DEFAULT_FLY_UNCERTAINTY;
+    public static double reachUncertainty = IntegrityThresholds.DEFAULT_REACH_UNCERTAINTY;
+
+    // Bedrock margins and disablings, one per check (task 3.6, design D5 ter): starting values of
+    // research/integrite-bedrock.md in BTCVelocity, to be confirmed on the big bench. Applied only to a
+    // session PlatformRegistry says is Bedrock.
+    public static double bedrockTimerMarginMillis = 200;
+    public static double bedrockArrivalMargin = 0;
+    public static double bedrockSpeedMargin = 0.10;
+    public static double bedrockFlyMargin = 0.07;
+    public static int bedrockFallExtraTicks = 2;
+    public static double bedrockReachMargin = 0;
+    public static int bedrockInteractBurstMargin = 0;
+    public static int bedrockMultiTargetMargin = 0;
+    public static int bedrockTickEndFloodMargin = 0;
+    public static boolean bedrockPhaseDisabled = true;
+
     // Op lock (task 12.6): ops are kept a subset of the allowed list. Off until the operator turns it on.
     public static OpLock.Mode opLockMode = OpLock.Mode.OFF;
     public static java.util.Set<java.util.UUID> opLockAllowed = java.util.Set.of();
@@ -170,6 +194,8 @@ public final class AnticheatConfig {
         loadReachSettings();
         loadVelocitySettings();
         loadExploitSettings();
+        loadThresholdSettings();
+        loadBedrockSettings();
         loadAdminSettings();
         loadMechanicsSettings();
         loadStorageSettings();
@@ -395,6 +421,115 @@ public final class AnticheatConfig {
             "most; this bounds what a client that attacks in a flood can make the server cast.");
         document("exploits.deterministic.report-interval-millis",
             "Least time between two journal lines of the same check for one player (the five checks above).");
+    }
+
+    /** Largest total slack, margin included, a Bedrock client may get on speed and on reach: Mojang's own limit. */
+    private static final double MAX_TOTAL_SLACK = 0.5;
+
+    /** Thresholds of the stage-1 checks for a Java client. The defaults are what the code used before they were keys. */
+    private static void loadThresholdSettings() {
+        timerViolationMillis = Math.max(1, getDouble("thresholds.timer.violation-millis",
+            IntegrityThresholds.DEFAULT_TIMER_VIOLATION_MILLIS));
+        timerMaxDebtMillis = Math.max(0, getDouble("thresholds.timer.max-debt-millis",
+            IntegrityThresholds.DEFAULT_TIMER_MAX_DEBT_MILLIS));
+        arrivalTolerance = Math.max(0, getDouble("thresholds.teleport-arrival.tolerance",
+            IntegrityThresholds.DEFAULT_ARRIVAL_TOLERANCE));
+        speedUncertainty = Math.max(0, getDouble("thresholds.speed.uncertainty",
+            IntegrityThresholds.DEFAULT_SPEED_UNCERTAINTY));
+        flyUncertainty = Math.max(0, getDouble("thresholds.fly.uncertainty",
+            IntegrityThresholds.DEFAULT_FLY_UNCERTAINTY));
+        reachUncertainty = Math.max(0, getDouble("thresholds.reach.uncertainty",
+            IntegrityThresholds.DEFAULT_REACH_UNCERTAINTY));
+
+        document("thresholds.timer.violation-millis",
+            "Check sentinel:timer. How far ahead of real time the movement-packet cadence may run (a running",
+            "balance: each packet earns 50 ms, the real time since the previous one is charged) before it is a line.");
+        document("thresholds.timer.max-debt-millis",
+            "How far behind real time the balance may fall. Bounds the burst a stall forgives: a client frozen",
+            "for this long may then send the packets of that time at once.");
+        document("thresholds.teleport-arrival.tolerance",
+            "Check sentinel:teleport-arrival. Blocks between the destination the client confirmed and the first",
+            "position it sends afterwards. An honest client sets the exact position; relative teleports resolve",
+            "against the client's own position, which may trail the server's.");
+        document("thresholds.speed.uncertainty",
+            "Check sentinel:speed. Slack, in blocks per tick, added to the horizontal bound before a move is a line.");
+        document("thresholds.fly.uncertainty",
+            "Check sentinel:fly. Slack, in blocks per tick, added to the vertical bound before a rise is a line.");
+        document("thresholds.reach.uncertainty",
+            "Check sentinel:reach. Slack, in blocks, added to the reach the server grants (the attack_range",
+            "component of the weapon in hand) before an attack is a line.");
+        // After its keys: the section exists in the file only once they have been written.
+        document("thresholds",
+            "################################################################",
+            "# STAGE-1 THRESHOLDS (Java clients)",
+            "# The defaults are the values these checks always had. What a Bedrock client gets on top is",
+            "# in the 'bedrock' section below. Read at startup: changing them needs a restart.",
+            "################################################################");
+    }
+
+    /**
+     * Bedrock margins, one per check (design D5 ter): a margin on the check's own threshold, or a disabling
+     * with its reason, never a platform exemption. Applied only to a session the backend's own Floodgate
+     * session bound as Bedrock (PlatformRegistry); never read from a name, a prefix or a UUID.
+     */
+    private static void loadBedrockSettings() {
+        bedrockTimerMarginMillis = Math.max(0, getDouble(BedrockPolicy.TIMER_KEY, 200));
+        bedrockArrivalMargin = Math.max(0, getDouble(BedrockPolicy.ARRIVAL_KEY, 0));
+        bedrockSpeedMargin = Math.clamp(getDouble(BedrockPolicy.SPEED_KEY, 0.10), 0, Math.max(0, MAX_TOTAL_SLACK - speedUncertainty));
+        bedrockFlyMargin = Math.max(0, getDouble(BedrockPolicy.FLY_KEY, 0.07));
+        bedrockFallExtraTicks = Math.max(0, getInt(BedrockPolicy.FALL_KEY, 2));
+        bedrockReachMargin = Math.clamp(getDouble(BedrockPolicy.REACH_KEY, 0), 0, Math.max(0, MAX_TOTAL_SLACK - reachUncertainty));
+        bedrockInteractBurstMargin = Math.max(0, getInt(BedrockPolicy.INTERACT_BURST_KEY, 0));
+        bedrockMultiTargetMargin = Math.max(0, getInt(BedrockPolicy.MULTI_TARGET_KEY, 0));
+        bedrockTickEndFloodMargin = Math.max(0, getInt(BedrockPolicy.TICK_END_FLOOD_KEY, 0));
+        bedrockPhaseDisabled = getBoolean(BedrockPolicy.PHASE_KEY, true);
+
+        document(BedrockPolicy.TIMER_KEY,
+            "Check sentinel:timer. Milliseconds added to thresholds.timer.violation-millis (300 -> 500, ten client",
+            "ticks). Transport jitter adds to a Bedrock stream (Bedrock -> Geyser -> Velocity -> Paper, NetherNet",
+            "batching); the debt ceiling already absorbs catch-up bursts, so it is left alone.");
+        document(BedrockPolicy.ARRIVAL_KEY,
+            "Check sentinel:teleport-arrival. Blocks added to the tolerance. 0: Geyser only hands control back within",
+            "0.1 of the destination, which the tolerance already covers; widening would open a blink for nothing.");
+        document(BedrockPolicy.SPEED_KEY,
+            "Check sentinel:speed. Blocks per tick added to thresholds.speed.uncertainty (0.05 -> 0.15). Bedrock's",
+            "movement model differs from Java's (sprint, sneak, swim, ladders, ice, honey, webs) and knockback is",
+            "applied by the client. The margin does not compound, so a cheater gains at most this much per isolated",
+            "tick. The total slack is capped at 0.5 (Mojang's player-position-acceptance-threshold).");
+        document(BedrockPolicy.FLY_KEY,
+            "Check sentinel:fly. Blocks per tick added to thresholds.fly.uncertainty (0.03 -> 0.10). Geyser rebuilds Y",
+            "from the Bedrock Y minus 1.62 and the client applies knockback with its own physics (Geyser #5852: other",
+            "anticheats flag jumping, falling and knocked-back Bedrock players). If the bench shows honest lines beyond",
+            "0.10 in jumps and knockback, the fallback is to disable this check for Bedrock with that reason.");
+        document(BedrockPolicy.FALL_KEY,
+            "Check sentinel:fall. Consecutive ticks of disagreement tolerated before a line, in addition to the first",
+            "(2: a line from the third tick). A NoFall cheat disagrees for the whole fall; a collision-shape mismatch",
+            "(custom blocks mapped by Geyser, carpets, snow, slabs) lasts one tick. 0 judges every tick, as Java.");
+        document(BedrockPolicy.REACH_KEY,
+            "Check sentinel:reach. Blocks added to thresholds.reach.uncertainty. 0 (3.3 in all): already wider than",
+            "Boar; widen only on proof from the touch-input bench. The total slack is capped at 0.5.");
+        document(BedrockPolicy.INTERACT_BURST_KEY,
+            "Check sentinel:interact-burst. Interactions added to exploits.interact-burst.threshold. 0: the 25 a",
+            "second threshold is above any human cadence, touch included, and the count does not read the origin.");
+        document(BedrockPolicy.MULTI_TARGET_KEY,
+            "Check sentinel:multi-target. Targets added to exploits.multi-target.max-targets-per-tick. 0: Bedrock carries",
+            "one attack per client tick, delimited by the tick end Geyser emits after each PlayerAuthInput.");
+        document(BedrockPolicy.TICK_END_FLOOD_KEY,
+            "Check sentinel:tick-end-flood. Tick ends added to exploits.tick-end-flood.burst. 0: the 40 already covers",
+            "a 2 s freeze, and Geyser sends exactly one tick end per PlayerAuthInput, so Bedrock cannot split actions.");
+        document(BedrockPolicy.PHASE_KEY, BedrockPolicy.PHASE_REASON.toArray(String[]::new));
+        // After its keys: the section exists in the file only once they have been written.
+        final java.util.List<String> section = new java.util.ArrayList<>(java.util.List.of(
+            "################################################################",
+            "# BEDROCK MARGINS (one treatment per check; a platform is never exempted as a whole)",
+            "# Applied only to a session this backend's own Floodgate session bound as Bedrock. A Java client",
+            "# with a Floodgate-looking name or UUID gets none of it. Values are starting points, not",
+            "# measurements: the big bench with real Bedrock clients confirms them. Read at startup.",
+            "#",
+            "# Checks with no key here keep their Java behaviour, because there is no threshold to widen:"));
+        BedrockPolicy.UNCHANGED_REASONS.forEach((check, reason) -> section.add("#   " + check + ": " + reason));
+        section.add("################################################################");
+        document("bedrock", section.toArray(String[]::new));
     }
 
     private static void loadAdminSettings() {
