@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 9 Dec 2026 03:46:25 +0100
+Subject: [PATCH] BTC-CORE hooks: optional budget for the chunks projectiles
+ load
+
+Ported from Leaf 0009 (Gale, Airplane by Technove, GPL-3.0-only), Leaf dde98e918ab9338fde5c14467c7e0522e4bd9dae; per-world and per-projectile counters, gated by performance.chunk-load-guards.projectiles.enabled.
+
+diff --git a/net/minecraft/world/entity/projectile/Projectile.java b/net/minecraft/world/entity/projectile/Projectile.java
+index 089dd82e6806f4f1fbff554058dc44f15593e37f..16cba45101996a5242ee19934f02ae6bf1c79cdb 100644
+--- a/net/minecraft/world/entity/projectile/Projectile.java
++++ b/net/minecraft/world/entity/projectile/Projectile.java
+@@ -77,6 +77,32 @@ public abstract class Projectile extends Entity implements TraceableEntity {
+         }
+     }
+ 
++    // BTCCore start - chunk-load-guards.projectiles: a projectile flying into an unloaded chunk is held back or stopped (Airplane via Gale and Leaf 0009, GPL-3.0)
++    private int chunksLoadedByProjectile;
++
++    @Override
++    public void setPos(final double x, final double y, final double z) {
++        if (dev.btc.core.config.BTCCoreConfig.chunkLoadGuardProjectiles) {
++            switch (dev.btc.core.performance.ChunkLoadGuards.projectileEntry(this.level(), this.level().projectileChunkLoads, this.chunksLoadedByProjectile,
++                Mth.floor(this.getX()) >> 4, Mth.floor(this.getZ()) >> 4, Mth.floor(x) >> 4, Mth.floor(z) >> 4)) {
++                case REFUSED -> {
++                    return;
++                }
++                case STOP -> {
++                    this.setDeltaMovement(0.0, this.getDeltaMovement().y, 0.0);
++                    return;
++                }
++                default -> {
++                    if (this.level().getChunkIfLoadedImmediately(Mth.floor(x) >> 4, Mth.floor(z) >> 4) == null) {
++                        this.chunksLoadedByProjectile++;
++                    }
++                }
++            }
++        }
++        super.setPos(x, y, z);
++    }
++    // BTCCore end - chunk-load-guards.projectiles
++
+     protected void setOwner(final @Nullable EntityReference<Entity> owner) {
+         this.owner = owner;
+     }
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index 4a35aae0382f89a80bd554d247cfa4d3455a65d2..c5402a6c032ad2213ba038fc45bde5f96fdd9768 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -178,6 +178,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     public static @Nullable BlockPos lastPhysicsProblem; // Spigot
+     public final Map<ServerExplosion.CacheKey, Float> explosionDensityCache = new java.util.HashMap<>(); // Paper - Optimize explosions
+     public java.util.ArrayDeque<net.minecraft.world.level.block.RedstoneTorchBlock.Toggle> redstoneUpdateInfos; // Paper - Faster redstone torch rapid clock removal; Move from Map in BlockRedstoneTorch to here
++    public final dev.btc.core.performance.ChunkLoadGuards.Budget projectileChunkLoads = new dev.btc.core.performance.ChunkLoadGuards.Budget(); // BTCCore - chunk-load-guards.projectiles: loads granted to projectiles this tick, one budget per world
+     public boolean shouldConsumeArrow = true; // BTCCore - cancelled-shot-keeps-ammo: set when ammo is drawn, read by the shot of the same call on the same world thread
+ 
+     public CraftWorld getWorld() {
