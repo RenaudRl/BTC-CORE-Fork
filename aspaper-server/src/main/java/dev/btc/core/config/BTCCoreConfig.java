@@ -215,6 +215,7 @@ public final class BTCCoreConfig {
     public static int joinChunkTicketTicks = 100;
     // Chunk load guards: game actions that must not load a chunk on the tick thread, off by default
     public static boolean chunkLoadGuardZombieReinforcements = false;
+    public static boolean chunkLoadGuardPhantomSpawns = false;
     public static List<String> networkFilterEntityMotionAlwaysSend = List.of(
         "minecraft:eye_of_ender", "minecraft:squid", "minecraft:glow_squid", "minecraft:shulker_bullet", "minecraft:fishing_bobber");
 
@@ -1086,6 +1087,7 @@ public final class BTCCoreConfig {
         joinChunkTicketTicks = Math.max(1, getInt("performance.join-chunk-ticket.ticks", joinChunkTicketTicks));
 
         chunkLoadGuardZombieReinforcements = getBoolean("performance.chunk-load-guards.zombie-reinforcements", false);
+        chunkLoadGuardPhantomSpawns = getBoolean("performance.chunk-load-guards.phantom-spawns", false);
 
         networkLazyNonFlushPackets = getBoolean("performance.network.lazy-non-flush-packets", false);
         networkFastVarInt = getBoolean("performance.network.fast-varint", false);
