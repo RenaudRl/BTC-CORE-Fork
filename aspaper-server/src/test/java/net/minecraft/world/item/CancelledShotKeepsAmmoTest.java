@@ -89,6 +89,24 @@ class CancelledShotKeepsAmmoTest {
         assertTrue(crossbow.get(DataComponents.CHARGED_PROJECTILES).isEmpty());
     }
 
+    @Test
+    void an_accepted_crossbow_shot_unloads_the_bolt_even_when_a_plugin_keeps_the_item() {
+        ItemStack crossbow = loadedCrossbow();
+
+        fireCrossbow(crossbow, false, false, false);
+
+        assertTrue(crossbow.get(DataComponents.CHARGED_PROJECTILES).isEmpty(), "setConsumeItem(false) must not leave a bolt that fires forever");
+    }
+
+    @Test
+    void an_accepted_crossbow_shot_whose_bolt_fails_to_spawn_loses_the_bolt() {
+        ItemStack crossbow = loadedCrossbow();
+
+        fireCrossbow(crossbow, false, true, true);
+
+        assertTrue(crossbow.get(DataComponents.CHARGED_PROJECTILES).isEmpty());
+    }
+
     // --- plumbing -------------------------------------------------------------------------------------
 
     private static boolean releaseBow(ItemStack quiver, boolean cancelled) {
@@ -104,11 +122,22 @@ class CancelledShotKeepsAmmoTest {
     }
 
     private static void fireCrossbow(ItemStack crossbow, boolean cancelled) {
+        fireCrossbow(crossbow, cancelled, true, false);
+    }
+
+    /** @param spawnFails the bolt the event hands back is the one shot, and it is removed on spawning */
+    private static void fireCrossbow(ItemStack crossbow, boolean cancelled, boolean consume, boolean spawnFails) {
         ServerLevel level = level();
         Player player = player(level, crossbow);
+        org.bukkit.craftbukkit.entity.CraftEntity bukkitBolt = mock(org.bukkit.craftbukkit.entity.CraftEntity.class);
         try (MockedStatic<EnchantmentHelper> enchantments = enchantments();
-             MockedStatic<CraftEventFactory> events = events(cancelled);
-             MockedConstruction<Arrow> arrows = mockConstruction(Arrow.class)) {
+             MockedStatic<CraftEventFactory> events = events(cancelled, consume, spawnFails ? bukkitBolt : mock(org.bukkit.entity.Entity.class));
+             MockedConstruction<Arrow> arrows = mockConstruction(Arrow.class, (arrow, context) -> {
+                 if (spawnFails) {
+                     when(arrow.getBukkitEntity()).thenReturn(bukkitBolt);
+                     when(arrow.isRemoved()).thenReturn(true);
+                 }
+             })) {
             ((CrossbowItem) crossbow.getItem()).performShooting(level, player, InteractionHand.MAIN_HAND, crossbow, 3.15F, 1.0F, null);
         }
     }
@@ -146,10 +175,14 @@ class CancelledShotKeepsAmmoTest {
     }
 
     private static MockedStatic<CraftEventFactory> events(boolean cancelled) {
+        return events(cancelled, true, mock(org.bukkit.entity.Entity.class));
+    }
+
+    private static MockedStatic<CraftEventFactory> events(boolean cancelled, boolean consume, org.bukkit.entity.Entity projectile) {
         EntityShootBowEvent event = mock(EntityShootBowEvent.class);
         when(event.isCancelled()).thenReturn(cancelled);
-        when(event.shouldConsumeItem()).thenReturn(true);
-        when(event.getProjectile()).thenReturn(mock(org.bukkit.entity.Entity.class));
+        when(event.shouldConsumeItem()).thenReturn(consume);
+        when(event.getProjectile()).thenReturn(projectile);
         MockedStatic<CraftEventFactory> events = mockStatic(CraftEventFactory.class);
         events.when(() -> CraftEventFactory.callEntityShootBowEvent(any(), any(), any(), any(), any(), anyFloat(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(event);
         return events;
