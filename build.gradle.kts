@@ -47,6 +47,20 @@ paperweight {
     }
 }
 
+// paperweight (jst) and mache (codebook) request moving -SNAPSHOT build tools: pin them to the timestamped builds whose
+// sums are in gradle/verification-metadata.xml. Any other requested version is left alone and fails verification.
+allprojects {
+    configurations.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "io.papermc.jst" && requested.name == "jst-cli-bundle" && requested.version == "1.0.68+paper.2-SNAPSHOT") {
+                useVersion("1.0.68+paper.2-20260919.111043-2")
+            } else if (requested.group == "io.papermc.codebook" && requested.name == "codebook-cli" && requested.version == "2.0.1-SNAPSHOT") {
+                useVersion("2.0.1-20261104.030308-7")
+            }
+        }
+    }
+}
+
 // BTC Core patches — applied after Paperweight patches
 // These handle build.gradle.kts modifications that ASP patches no longer support
 tasks.register("applyBTCCorePatches") {
