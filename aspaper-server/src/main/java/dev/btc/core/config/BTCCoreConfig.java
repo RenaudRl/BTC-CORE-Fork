@@ -213,6 +213,8 @@ public final class BTCCoreConfig {
     // Join chunk ticket (Leaf 0191): the chunk a player joins in is held for a while, off by default
     public static boolean joinChunkTicketEnabled = false;
     public static int joinChunkTicketTicks = 100;
+    // Chunk load guards: game actions that must not load a chunk on the tick thread, off by default
+    public static boolean chunkLoadGuardZombieReinforcements = false;
     public static List<String> networkFilterEntityMotionAlwaysSend = List.of(
         "minecraft:eye_of_ender", "minecraft:squid", "minecraft:glow_squid", "minecraft:shulker_bullet", "minecraft:fishing_bobber");
 
@@ -1082,6 +1084,8 @@ public final class BTCCoreConfig {
 
         joinChunkTicketEnabled = getBoolean("performance.join-chunk-ticket.enabled", false);
         joinChunkTicketTicks = Math.max(1, getInt("performance.join-chunk-ticket.ticks", joinChunkTicketTicks));
+
+        chunkLoadGuardZombieReinforcements = getBoolean("performance.chunk-load-guards.zombie-reinforcements", false);
 
         networkLazyNonFlushPackets = getBoolean("performance.network.lazy-non-flush-packets", false);
         networkFastVarInt = getBoolean("performance.network.fast-varint", false);
