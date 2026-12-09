@@ -61,7 +61,8 @@ public final class BedrockPolicy {
             "The 300 ms race excuse already covers Geyser's hop; redo when menus become forms (phase 2).");
         reasons.put(DeterministicChecks.WALL_HIT,
             "Server-side geometry, independent of the client; only the eye height when sneaking or swimming is unchecked.");
-        return Map.copyOf(reasons);
+        // Not Map.copyOf: the order of the lines written in anticheat.yml stays the table's.
+        return java.util.Collections.unmodifiableMap(reasons);
     }
 
     /** What a check does for a Bedrock client. */
