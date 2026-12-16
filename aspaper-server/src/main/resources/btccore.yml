@@ -613,6 +613,15 @@ security:
     max-string-chars-per-carrier: 4194304
     untrusted-max-carrier-bytes: 1048576
 
+  # How deep a command may nest brackets and braces (SNBT in item components, /data, /give, selectors with nbt=).
+  # Paper's parser stops at 512 levels, which is deep enough to cost a server a long tick and to exhaust a stack on
+  # a completion request; a nested command that is not hostile has a handful of levels (the deepest command found in
+  # the content of BTC has 5). On: the parser stops at max-depth and a completion request that opens more is dropped
+  # (once a second in the console). Scissors-ASP patch 0001 (GPL-3.0).
+  command-nesting:
+    enabled: false             # true = limit the nesting to max-depth. false = Paper's 512 levels, no check on completions.
+    max-depth: 64              # Levels of brackets and braces. Never above 512: a higher value reads as 512.
+
 
 ################################################################
 # FREEDOM CHAT

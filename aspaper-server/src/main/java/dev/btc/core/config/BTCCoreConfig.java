@@ -426,6 +426,10 @@ public final class BTCCoreConfig {
     public static int itemComponentsMaxStringCharsPerCarrier = 4_194_304;
     public static int itemComponentsUntrustedMaxCarrierBytes = 1_048_576;
 
+    // Command nesting (Scissors-ASP patch 0001): off, so that the SNBT parser keeps the 512 levels of Paper.
+    public static boolean commandNestingLimited = false;
+    public static int commandNestingMaxDepth = 64;
+
     // === QUALITY OF LIFE ===
     public static boolean asyncTabCompleteEnabled = true;
     public static boolean joinQueueEnabled = false;
@@ -1179,6 +1183,9 @@ public final class BTCCoreConfig {
                 itemComponentsMaxStringChars, itemComponentsUntrustedMaxBytes, itemComponentsUntrustedMaxBookBytes,
                 itemComponentsMaxNodesPerCarrier, itemComponentsMaxStringCharsPerCarrier, itemComponentsUntrustedMaxCarrierBytes)
             : dev.btc.core.security.item.ItemComponentLimits.UNBOUNDED);
+
+        commandNestingLimited = getBoolean("security.command-nesting.enabled", false);
+        commandNestingMaxDepth = Math.min(positive(getInt("security.command-nesting.max-depth", 64), 64), dev.btc.core.security.exploit.CommandNesting.PAPER_MAX_DEPTH);
 
         // QoL
         asyncTabCompleteEnabled = getBoolean("qol.async-tab-complete", true);

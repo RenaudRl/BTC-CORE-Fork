@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 09:50:25 +0100
+Subject: [PATCH] BTC-CORE hooks: the nesting of a command is bounded when
+ security.command-nesting is on (7.7)
+
+Ported from ScissorsMC/Scissors-ASP patch 0001 (Telesphoreo, GPL-3.0). The SNBT parser stops at CommandNesting.maxDepth() instead of the fixed 512 of Paper (64 when security.command-nesting.enabled, 512 otherwise), and a completion request that opens more brackets and braces than that is dropped before it reaches the async queue, with a warning once a second at most. Off by default: nothing changes until the key is turned on.
+
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 4b9d2fed37d1388cb7f7ca6e4f1f4dbdc20fc241..7e4935cdf4b06c9029735c575fcf495358c6776f 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -274,6 +274,7 @@ public class ServerGamePacketListenerImpl
+     public ServerPlayer player;
+     public final PlayerChunkSender chunkSender;
+     private long lastClampedCreativeStackWarning; // BTCCore - Scissors-ASP a5bea5fdcc: rate-limit the log of a clamped creative stack
++    private long lastNestedCommandSuggestionWarning; // BTCCore - Scissors-ASP patch 0001: rate-limit the log of a dropped completion request
+     private int tickCount;
+     private int ackBlockChangesUpTo = -1;
+     private final TickThrottler dropSpamThrottler = new TickThrottler(20, 1480);
+@@ -885,6 +886,16 @@ public class ServerGamePacketListenerImpl
+ 
+     @Override
+     public void handleCustomCommandSuggestions(final ServerboundCommandSuggestionPacket packet) {
++        // BTCCore start - Scissors-ASP patch 0001: a request that nests brackets and braces too deep is dropped before it reaches the async queue (security.command-nesting)
++        if (dev.btc.core.security.exploit.CommandNesting.exceedsMaxDepth(packet.command())) {
++            final long now = Util.getMillis();
++            if (now - this.lastNestedCommandSuggestionWarning >= 1000L) { // rate limit: a client can send this every tick
++                this.lastNestedCommandSuggestionWarning = now;
++                LOGGER.warn("Discarding an excessively nested command suggestion from {} (maximum depth: {})", this.player.getScoreboardName(), dev.btc.core.security.exploit.CommandNesting.maxDepth());
++            }
++            return;
++        }
++        // BTCCore end
+         // Paper start - throttle tab completions
+         if (!this.tabSpamThrottler.isIncrementAndUnderThreshold() && !this.server.getPlayerList().isOp(this.player.nameAndId()) && !this.server.isSingleplayerOwner(this.player.nameAndId())) {
+             this.disconnectAsync(Component.translatable("disconnect.spam"), org.bukkit.event.player.PlayerKickEvent.Cause.SPAM);
+diff --git a/net/minecraft/util/parsing/packrat/Scope.java b/net/minecraft/util/parsing/packrat/Scope.java
+index 7fe7f5974026a6b883437425fa2af0ee06c2e85c..75671784600ef841d00b002c2c1b86d4a850225c 100644
+--- a/net/minecraft/util/parsing/packrat/Scope.java
++++ b/net/minecraft/util/parsing/packrat/Scope.java
+@@ -270,7 +270,7 @@ public final class Scope {
+     private int depth;
+ 
+     private static final Term<?> INCREASING_DEPTH_TERM = (parseState, scope, control) -> {
+-        if (++scope.depth > 512) {
++        if (++scope.depth > dev.btc.core.security.exploit.CommandNesting.maxDepth()) { // BTCCore - Scissors-ASP patch 0001: 512 levels of Paper, or security.command-nesting.max-depth when it is on
+             parseState.errorCollector().store(parseState.mark(), new io.papermc.paper.brigadier.TagParseCommandSyntaxException("Too deep"));
+             return false;
+         }
