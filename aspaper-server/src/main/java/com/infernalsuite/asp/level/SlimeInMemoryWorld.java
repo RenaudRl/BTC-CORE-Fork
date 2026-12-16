@@ -236,6 +236,49 @@ public class SlimeInMemoryWorld implements SlimeWorld, SlimeWorldInstance {
     }
 
     /**
+     * BTC-CORE (6.4): the entities of the transient entity chunk {@code x, z} (entities that were added to, or moved into, a chunk
+     * whose entity data was never loaded) are about to be unloaded with no chunk beside them. Moonrise would merge them into its
+     * entity file; that write is cut for a Slime world, so they are stored here, in the chunk of the world, which gets them when it
+     * loads. A chunk that was never stored is made, of air and the default biome of the world, to hold them. Never throws: this
+     * runs inside a batch of unloads.
+     */
+    public void unloadEntitiesWithoutChunk(int x, int z, ChunkEntitySlices slices) {
+        try {
+            List<CompoundBinaryTag> added = dev.btc.core.slime.TransientEntities.save(
+                    new net.minecraft.world.level.ChunkPos(x, z), slices, getName());
+            if (added.isEmpty()) return;
+
+            SlimeChunk stored = getChunk(x, z);
+            if (stored instanceof NMSSlimeChunk) {
+                // Its chunk is loaded, so its entity data is too and this chunk is not transient: it cannot be reached.
+                LOGGER.error("Chunk {},{} of world {} is loaded, yet {} entities of a transient entity chunk are unloaded: they are not stored.",
+                        x, z, getName(), added.size());
+                return;
+            }
+            if (stored == null) {
+                com.infernalsuite.asp.api.world.SlimeChunkSection[] sections =
+                        new com.infernalsuite.asp.api.world.SlimeChunkSection[this.instance.getSectionsCount()];
+                net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> biome = this.instance.registryAccess()
+                        .lookupOrThrow(net.minecraft.core.registries.Registries.BIOME)
+                        .get(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.BIOME,
+                                net.minecraft.resources.Identifier.parse(getPropertyMap().getValue(SlimeProperties.DEFAULT_BIOME))))
+                        .orElseThrow();
+                java.util.Arrays.fill(sections, SlimeChunkConverter.airSection(this.instance, biome));
+                this.chunkStorage.put(Util.chunkPosition(x, z), new SlimeChunkSkeleton(x, z, sections, CompoundBinaryTag.empty(),
+                        new java.util.ArrayList<>(), dev.btc.core.slime.TransientEntities.merge(List.of(), added), new ConcurrentHashMap<>(),
+                        null, null, null, null));
+                return;
+            }
+            this.chunkStorage.put(Util.chunkPosition(x, z), new SlimeChunkSkeleton(x, z, stored.getSections(), stored.getHeightMaps(),
+                    stored.getTileEntities(), dev.btc.core.slime.TransientEntities.merge(stored.getEntities(), added), stored.getExtraData(),
+                    stored.getUpgradeData(), stored.getPoiChunkSections(), stored.getBlockTicks(), stored.getFluidTicks()));
+        } catch (RuntimeException failure) {
+            LOGGER.error("The entities that stood in chunk {},{} of world {}, whose entity data was not loaded, could not be stored: "
+                    + "they are lost.", x, z, getName(), failure);
+        }
+    }
+
+    /**
      * BTC-CORE (6.7): the stored data of chunk {@code x, z} could not be read, an empty chunk is served in its place:
      * that chunk is not stored at its unload. Any thread.
      */

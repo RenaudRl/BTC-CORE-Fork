@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 07:49:08 +0100
+Subject: [PATCH] BTC-CORE hooks: the entities of a transient entity chunk are
+ stored in a Slime world when it unloads without a chunk (6.4)
+
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+index d1f5416d98ab51ebbf0cb55d8557b87bf981ab61..8ca023466fff6c5d82d158994de0568c4aef3fcf 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+@@ -907,6 +907,11 @@ public final class NewChunkHolder {
+                 this.saveEntities(entityChunk, true, entityWrite);
+             }
+             //ASP end - prevent saving
++            // BTC-CORE (6.4): Moonrise merges the entities of a transient entity chunk (added to a chunk whose entity data was
++            // never loaded) into the file here, a write the Slime world cuts: they would be unloaded and gone.
++            if (world instanceof com.infernalsuite.asp.level.SlimeLevelInstance slimeLevel && !(chunk instanceof LevelChunk) && entityChunk.isTransient()) {
++                slimeLevel.unloadEntitiesWithoutChunk(this.chunkX, this.chunkZ, entityChunk);
++            }
+             if (entityChunk.unload()) {
+                 final ReentrantAreaLock.Node schedulingLock = this.scheduler.schedulingLockArea.lock(this.chunkX, this.chunkZ);
+                 try {

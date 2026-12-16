@@ -820,6 +820,99 @@ class IslandEntitiesRoundTripTest {
         assertEquals(reset + 2, EntitySaveFailures.blockEntitiesResetCount(), "every failure is counted");
     }
 
+    // ------------------------------------------------------------------ 6.4: entities that stand in a chunk whose entity data is not loaded
+
+    private static final UUID WANDERER = UUID.fromString("00000000-0000-4000-8000-0000000000b4");
+    private static final UUID SECOND_WANDERER = UUID.fromString("00000000-0000-4000-8000-0000000000b5");
+
+    /**
+     * An entity that is added or pushed into a chunk whose entity data is not loaded (a projectile, a knocked mob, a teleported
+     * animal) stands in a transient entity chunk. Moonrise merges it into the file when that chunk unloads; the Slime world cuts
+     * that write, and nothing else wrote it: the entity was unloaded and gone. Here the real {@code NewChunkHolder#unloadStage2}.
+     */
+    @Test
+    void an_entity_that_stood_in_a_chunk_without_entity_data_is_stored_with_the_mobs_that_chunk_already_had() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+        island.unload(); // the island chunk is stored, its mobs with it, and its entity data is not loaded
+        Cow wanderer = create(EntityTypes.COW, island.level, CHUNK_X * 16 + 3.5, 64, CHUNK_Z * 16 + 3.5);
+        wanderer.setUUID(WANDERER);
+
+        island.unloadEntityDataWithoutChunk(island.transientSlices(wanderer));
+
+        Set<UUID> expected = new HashSet<>();
+        for (Entity entity : scene.saved()) expected.add(entity.getUUID());
+        expected.add(WANDERER);
+        assertEquals(expected, uuids(island.load(island.level)), "the mobs of the chunk, and the one that stood in it");
+    }
+
+    @Test
+    void an_entity_that_stood_in_a_chunk_that_was_never_stored_is_stored_in_a_chunk_of_the_world_with_the_default_biome() throws Exception {
+        SlimePropertyMap properties = new SlimePropertyMap();
+        properties.setValue(SlimeProperties.DEFAULT_BIOME, "minecraft:desert");
+        Island island = new Island("island", SlimeFixtures.world(properties));
+        stubLevelForBlocks(island);
+        Cow wanderer = create(EntityTypes.COW, island.level, CHUNK_X * 16 + 3.5, 64, CHUNK_Z * 16 + 3.5);
+        wanderer.setUUID(WANDERER);
+
+        try (MockedStatic<net.minecraft.server.MinecraftServer> server = serverWithRegistries()) {
+            island.unloadEntityDataWithoutChunk(island.transientSlices(wanderer));
+        }
+
+        com.infernalsuite.asp.api.world.SlimeChunk stored = island.world.getChunk(CHUNK_X, CHUNK_Z);
+        assertNotNull(stored, "the world holds a chunk for the entity");
+        assertEquals(24, stored.getSections().length, "with the sections of the world");
+        assertTrue(stored.getSections()[0].getBiomeTag().toString().contains("minecraft:desert"),
+            "an air chunk with the default biome of the world, not plains: " + stored.getSections()[0].getBiomeTag());
+        Island reread = island.writeAndReadBack("island");
+        assertEquals(Set.of(WANDERER), uuids(reread.load(reread.level)), "and it is written to the file, and read back");
+    }
+
+    @Test
+    void an_entity_that_cannot_be_saved_does_not_stop_the_unload_of_the_entity_chunk_it_stood_in_nor_the_others() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+        island.unload();
+        Cow wanderer = create(EntityTypes.COW, island.level, CHUNK_X * 16 + 3.5, 64, CHUNK_Z * 16 + 3.5);
+        wanderer.setUUID(WANDERER);
+        Cow broken = org.mockito.Mockito.spy(create(EntityTypes.COW, island.level, CHUNK_X * 16 + 4.5, 64, CHUNK_Z * 16 + 4.5));
+        broken.setUUID(SECOND_WANDERER);
+        org.mockito.Mockito.doThrow(new IllegalStateException("a component that cannot be encoded")).when(broken).save(any(net.minecraft.world.level.storage.ValueOutput.class));
+        long lost = EntitySaveFailures.lostCount();
+
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> island.unloadEntityDataWithoutChunk(island.transientSlices(wanderer, broken)),
+            "an exception out of the unload would abort the unload of the chunks after it in the batch");
+
+        Set<UUID> expected = new HashSet<>();
+        for (Entity entity : scene.saved()) expected.add(entity.getUUID());
+        expected.add(WANDERER);
+        assertEquals(expected, uuids(island.load(island.level)), "every mob but the one that cannot be saved");
+        assertEquals(lost + 1, EntitySaveFailures.lostCount(), "which is counted as lost");
+    }
+
+    @Test
+    void an_entity_stored_twice_for_the_same_chunk_is_stored_once() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        island.populate();
+        island.unload();
+        int before = island.world.getChunk(CHUNK_X, CHUNK_Z).getEntities().size(); // root entities: a passenger is stored with its mount
+        Cow wanderer = create(EntityTypes.COW, island.level, CHUNK_X * 16 + 3.5, 64, CHUNK_Z * 16 + 3.5);
+        wanderer.setUUID(WANDERER);
+        island.unloadEntityDataWithoutChunk(island.transientSlices(wanderer));
+
+        Cow again = create(EntityTypes.COW, island.level, CHUNK_X * 16 + 5.5, 64, CHUNK_Z * 16 + 3.5);
+        again.setUUID(WANDERER);
+        island.unloadEntityDataWithoutChunk(island.transientSlices(again));
+
+        assertEquals(before + 1, island.world.getChunk(CHUNK_X, CHUNK_Z).getEntities().size(), "one entity for one UUID");
+    }
+
+    private static Set<UUID> uuids(List<Entity> entities) {
+        Set<UUID> uuids = new HashSet<>();
+        for (Entity entity : entities) assertTrue(uuids.add(entity.getUUID()), "no UUID twice: " + entity.getUUID());
+        return uuids;
+    }
+
     // ------------------------------------------------------------------ 6.5: the game time of the island
 
     /**
@@ -1056,6 +1149,52 @@ class IslandEntitiesRoundTripTest {
         /** The chunk leaves memory, the way NewChunkHolder hands it to the Slime world before it removes the entities. */
         void unload() {
             world.unload(chunk, slices, null);
+        }
+
+        /** The entity chunk a Moonrise holder makes for entities added to a chunk whose entity data is not loaded: transient. */
+        ChunkEntitySlices transientSlices(Entity... entities) {
+            ChunkEntitySlices transientSlices = new ChunkEntitySlices(level, CHUNK_X, CHUNK_Z, FullChunkStatus.INACCESSIBLE, null, -4, 19);
+            transientSlices.setTransient(true);
+            for (Entity entity : entities) transientSlices.entities.add(entity);
+            return transientSlices;
+        }
+
+        /**
+         * The entity chunk unloads with no chunk beside it: the real {@code NewChunkHolder#unloadStage2} on a holder that holds
+         * nothing else. Only the two things it asks of the rest of Moonrise are simulated: the platform hook that unloads an
+         * entity (which takes it out of its slices, as the entity lookup callback does) and the entity lookup.
+         */
+        void unloadEntityDataWithoutChunk(ChunkEntitySlices unloading) throws Exception {
+            when(level.moonrise$getEntityLookup()).thenReturn(mock(ca.spottedleaf.moonrise.patches.chunk_system.level.entity.server.ServerEntityLookup.class));
+            org.mockito.Mockito.doCallRealMethod().when(level).unloadEntitiesWithoutChunk(org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.anyInt(), any(ChunkEntitySlices.class));
+            ca.spottedleaf.moonrise.common.PlatformHooks hooks = mock(ca.spottedleaf.moonrise.common.PlatformHooks.class);
+            org.mockito.Mockito.doAnswer(call -> {
+                unloading.entities.remove(call.<Entity>getArgument(0));
+                return null;
+            }).when(hooks).unloadEntity(any(Entity.class));
+
+            NewChunkHolder holder = mock(NewChunkHolder.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
+            setField(NewChunkHolder.class, holder, "world", level);
+            setField(NewChunkHolder.class, holder, "chunkX", CHUNK_X);
+            setField(NewChunkHolder.class, holder, "chunkZ", CHUNK_Z);
+            setField(NewChunkHolder.class, holder, "entityDataUnload",
+                new NewChunkHolder.UnloadTask(new ca.spottedleaf.concurrentutil.completable.CallbackCompletable<>(), null, null));
+            Class<?> stateType = Class.forName(NewChunkHolder.class.getName() + "$UnloadState");
+            java.lang.reflect.Constructor<?> constructor = stateType.getDeclaredConstructors()[0];
+            constructor.setAccessible(true);
+            Object state = constructor.newInstance(holder, null, unloading, null);
+            java.lang.reflect.Method stage2 = NewChunkHolder.class.getDeclaredMethod("unloadStage2", stateType);
+            stage2.setAccessible(true);
+            try (MockedStatic<ca.spottedleaf.moonrise.common.PlatformHooks> platform = mockStatic(ca.spottedleaf.moonrise.common.PlatformHooks.class)) {
+                platform.when(ca.spottedleaf.moonrise.common.PlatformHooks::get).thenReturn(hooks);
+                try {
+                    stage2.invoke(holder, state);
+                } catch (java.lang.reflect.InvocationTargetException failure) {
+                    if (failure.getCause() instanceof Exception exception) throw exception;
+                    throw failure;
+                }
+            }
         }
 
         /** The chunk becomes the live one of the world, as at the load callback of a SlimeChunkLevel. */

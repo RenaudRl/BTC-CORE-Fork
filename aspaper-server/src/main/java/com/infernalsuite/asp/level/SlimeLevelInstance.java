@@ -234,6 +234,11 @@ public class SlimeLevelInstance extends ServerLevel {
         slimeInstance.unload(chunk, slices, poiChunk);
     }
 
+    /** BTC-CORE (6.4): the entity data of chunk {@code x, z} unloads with no chunk to go with it; see {@link SlimeInMemoryWorld#unloadEntitiesWithoutChunk}. */
+    public void unloadEntitiesWithoutChunk(int x, int z, ChunkEntitySlices slices) {
+        slimeInstance.unloadEntitiesWithoutChunk(x, z, slices);
+    }
+
     @Override
     public void saveIncrementally(boolean doFull) {
         if(doFull) {

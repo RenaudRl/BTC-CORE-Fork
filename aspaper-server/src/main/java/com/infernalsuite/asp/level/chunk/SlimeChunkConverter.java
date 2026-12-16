@@ -224,6 +224,17 @@ public class SlimeChunkConverter {
         return nmsChunk;
     }
 
+    /**
+     * BTC-CORE (6.4): a section of air whose every biome is {@code biome}, as a chunk of the world that was never loaded would
+     * store it: what a chunk made only to keep entities that stood in it is made of.
+     */
+    public static SlimeChunkSection airSection(SlimeLevelInstance level, Holder<Biome> biome) {
+        PalettedContainerFactory factory = level.palettedContainerFactory();
+        PalettedContainer<Holder<Biome>> container = new PalettedContainer<>(biome, factory.biomeStrategy(), null);
+        Tag tag = factory.biomeContainerRWCodec().encodeStart(NbtOps.INSTANCE, container).getOrThrow();
+        return new SlimeChunkSectionSkeleton(EMPTY_BLOCK_STATE_PALETTE, Converter.convertTag(tag), null, null);
+    }
+
     public static SlimeChunkSection convertChunkSection(Codec<PalettedContainerRO<Holder<Biome>>> biomeCodec, Codec<PalettedContainer<BlockState>> blockCodec, LevelChunkSection section, NibbleArray blockLightArray, NibbleArray skyLightArray) {
         // Block Data
         CompoundBinaryTag blockStateTag;
