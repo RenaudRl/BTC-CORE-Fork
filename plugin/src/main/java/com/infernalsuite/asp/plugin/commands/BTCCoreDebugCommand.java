@@ -97,6 +97,12 @@ public class BTCCoreDebugCommand implements BasicCommand {
             .append(Component.text(org.bukkit.Bukkit.getWorlds().stream()
                 .map(w -> w.getName() + "/" + w.getEnvironment())
                 .collect(java.util.stream.Collectors.joining(", ")), NamedTextColor.WHITE)));
+        // Entities of Slime worlds whose own save failed since the start (6.3): non-zero means mobs at risk, see the WARN lines of the log.
+        final long entitiesKept = dev.btc.core.slime.EntitySaveFailures.keptCount();
+        final long entitiesLost = dev.btc.core.slime.EntitySaveFailures.lostCount();
+        sender.sendMessage(Component.text("  Entities that failed to save: ", NamedTextColor.GRAY)
+            .append(Component.text(entitiesLost + " left out, " + entitiesKept + " kept at their last saved state",
+                entitiesLost == 0 ? NamedTextColor.GREEN : NamedTextColor.RED)));
 
         // Performance
         sender.sendMessage(Component.text("\n── Performance ──", NamedTextColor.AQUA));

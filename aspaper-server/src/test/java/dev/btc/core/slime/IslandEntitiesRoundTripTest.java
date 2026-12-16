@@ -54,6 +54,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.kyori.adventure.nbt.StringBinaryTag;
 import net.minecraft.core.BlockPos;
@@ -408,6 +409,92 @@ class IslandEntitiesRoundTripTest {
         MockedStatic<net.minecraft.server.MinecraftServer> servers = mockStatic(net.minecraft.server.MinecraftServer.class);
         servers.when(net.minecraft.server.MinecraftServer::getServer).thenReturn(server);
         return servers;
+    }
+
+    // ------------------------------------------------------------------ 6.3: an entity whose own save fails
+
+    /**
+     * An entity that throws when it is saved (a component that cannot be encoded) used to be left out of the chunk, with
+     * a line in the log: the mob was gone at the next load. The state it was last saved with is written instead.
+     */
+    @Test
+    void an_entity_that_cannot_be_saved_is_written_with_the_state_of_its_last_save() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+        island.promote();
+        AtomicBoolean broken = new AtomicBoolean();
+        breakable(island, scene.pig(), broken);
+        island.writeAndReadBack("island"); // a first save that goes well: the state the entity is kept with
+        long kept = EntitySaveFailures.keptCount();
+        long lost = EntitySaveFailures.lostCount();
+
+        broken.set(true);
+        Island reread = island.writeAndReadBack("island");
+
+        assertSurvived(scene, reread.load(reread.level));
+        assertEquals(kept + 1, EntitySaveFailures.keptCount(), "the entity is counted as kept at its last known state");
+        assertEquals(lost, EntitySaveFailures.lostCount(), "nothing is lost");
+    }
+
+    /** No earlier save to fall back on: the entity is the only one left out, the others and the world are saved. */
+    @Test
+    void an_entity_that_cannot_be_saved_and_never_was_is_left_out_and_counted_without_costing_the_others() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+        island.promote();
+        breakable(island, scene.pig(), new AtomicBoolean(true));
+        long kept = EntitySaveFailures.keptCount();
+        long lost = EntitySaveFailures.lostCount();
+
+        Island reread = island.writeAndReadBack("island");
+        List<Entity> reloaded = reread.load(reread.level);
+
+        Set<UUID> expected = new HashSet<>();
+        for (Entity entity : scene.saved()) {
+            if (entity != scene.pig()) expected.add(entity.getUUID());
+        }
+        Set<UUID> actual = new HashSet<>();
+        for (Entity entity : reloaded) actual.add(entity.getUUID());
+        assertEquals(expected, actual, "every entity but the one that cannot be saved");
+        assertEquals(lost + 1, EntitySaveFailures.lostCount(), "the entity is counted as lost");
+        assertEquals(kept, EntitySaveFailures.keptCount());
+    }
+
+    /**
+     * The first save after a chunk is loaded: nothing was saved yet by this server, but the file the chunk comes from
+     * holds the state of its entities.
+     */
+    @Test
+    void an_entity_read_from_the_file_that_cannot_be_saved_is_written_with_the_state_it_was_stored_with() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Pig pig = create(EntityTypes.PIG, island.level, 58.5, 64, -19.5);
+        pig.setUUID(UUID.fromString("00000000-0000-4000-8000-000000000063"));
+        net.kyori.adventure.nbt.CompoundBinaryTag stored = net.kyori.adventure.nbt.CompoundBinaryTag.builder()
+            .putString("id", "minecraft:pig")
+            .putIntArray("UUID", net.minecraft.core.UUIDUtil.uuidToIntArray(pig.getUUID()))
+            .putDouble("Health", 10.0)
+            .build();
+        com.infernalsuite.asp.api.world.SlimeChunk reference = SlimeFixtures.chunk(CHUNK_X, CHUNK_Z).entities(stored).build();
+        breakable(island, pig, new AtomicBoolean(true), false);
+        NMSSlimeChunk loaded = new NMSSlimeChunk(island.chunk, reference);
+
+        assertEquals(List.of(stored), loaded.getEntities(island.slices), "the state the entity was stored with is kept");
+    }
+
+    /** The real entity of the scene, replaced in the chunk by a copy that throws from its save once {@code broken} is set. */
+    private static Pig breakable(Island island, Pig pig, AtomicBoolean broken) {
+        return breakable(island, pig, broken, true);
+    }
+
+    private static Pig breakable(Island island, Pig pig, AtomicBoolean broken, boolean replace) {
+        Pig spied = org.mockito.Mockito.spy(pig);
+        org.mockito.Mockito.doAnswer(call -> {
+            if (broken.get()) throw new IllegalStateException("a component that cannot be encoded");
+            return call.callRealMethod();
+        }).when(spied).save(any(net.minecraft.world.level.storage.ValueOutput.class));
+        if (replace) island.slices.entities.remove(pig);
+        island.slices.entities.add(spied);
+        return spied;
     }
 
     // ------------------------------------------------------------------ what survives

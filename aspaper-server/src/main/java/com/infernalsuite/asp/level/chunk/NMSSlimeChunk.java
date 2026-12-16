@@ -7,6 +7,7 @@ import com.infernalsuite.asp.api.utils.NibbleArray;
 import com.infernalsuite.asp.api.world.SlimeChunk;
 import com.infernalsuite.asp.api.world.SlimeChunkSection;
 import com.infernalsuite.asp.util.NmsUtil;
+import dev.btc.core.slime.EntitySaveFailures;
 import com.mojang.serialization.Codec;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.ChunkEntitySlices;
 import net.kyori.adventure.nbt.BinaryTag;
@@ -41,6 +42,11 @@ public class NMSSlimeChunk implements SlimeChunk {
     private LevelChunk chunk;
     private final Map<String, BinaryTag> extra;
     private final CompoundBinaryTag upgradeData;
+    /**
+     * BTC-CORE (6.3): per entity of the chunk, the state it was last saved with (or stored with); one tag per loaded entity,
+     * replaced at every save. Written by the thread that saves the chunk, concurrent in case a save runs beside another.
+     */
+    private final Map<UUID, CompoundBinaryTag> lastSaved = new ConcurrentHashMap<>();
 
     public NMSSlimeChunk(LevelChunk chunk, SlimeChunk reference) {
         this.chunk = chunk;
@@ -53,6 +59,14 @@ public class NMSSlimeChunk implements SlimeChunk {
                 : reference.getExtraData() instanceof ConcurrentMap<String, BinaryTag> live ? live
                 : new ConcurrentHashMap<>(reference.getExtraData()); // a chunk of another implementation: its writes before the promotion are not seen
         this.upgradeData = reference == null ? null : reference.getUpgradeData();
+        // BTC-CORE (6.3): the state its entities were stored with is the first they can be kept at; the reference is
+        // replaced by this chunk in the storage at the promotion, so this does not hold what was already held.
+        if (reference != null && !(reference instanceof NMSSlimeChunk) && reference.getEntities() != null) {
+            for (CompoundBinaryTag stored : reference.getEntities()) {
+                UUID id = uuidOf(stored);
+                if (id != null) this.lastSaved.put(id, stored);
+            }
+        }
     }
 
     public void updatePersistentDataContainer() {
@@ -162,22 +176,55 @@ public class NMSSlimeChunk implements SlimeChunk {
     public List<CompoundBinaryTag> getEntities(ChunkEntitySlices slices) {
         if (slices == null) return new ArrayList<>();
         List<CompoundBinaryTag> entities = new ArrayList<>(slices.entities.size());
+        Set<UUID> present = new HashSet<>();
 
         try(final ProblemReporter.ScopedCollector scopedCollector = new ProblemReporter.ScopedCollector(ChunkAccess.problemPath(chunk.getPos()), LOGGER))  {
             // Work by <gunther@gameslabs.net>
             for (Entity entity : slices.entities) {
+                present.add(entity.getUUID());
                 try {
                     TagValueOutput tagValueOutput = TagValueOutput.createWithContext(scopedCollector, entity.registryAccess());
 
-                    if (entity.save(tagValueOutput))
-                        entities.add(Converter.convertTag(tagValueOutput.buildResult()));
+                    if (entity.save(tagValueOutput)) {
+                        CompoundBinaryTag saved = Converter.convertTag(tagValueOutput.buildResult());
+                        entities.add(saved);
+                        this.lastSaved.put(entity.getUUID(), saved);
+                    }
                 } catch (final Exception e) {
-                    LOGGER.error("Could not save the entity = {}, exception = {}", entity, e);
+                    // BTC-CORE (6.3): the entity that cannot be saved no longer drops out of the chunk when its last
+                    // known state exists; the others, and the save of the world, are not affected either way.
+                    keepLastKnown(entity, e, entities);
                 }
             }
         }
+        this.lastSaved.keySet().retainAll(present); // what is not in the chunk any more has no state to keep
 
         return entities;
+    }
+
+    /**
+     * BTC-CORE (6.3): {@code entity} could not be saved. Its last known state - written by an earlier save of this chunk, or
+     * read from the file the chunk was loaded from - goes into the chunk instead; without one the entity is left out,
+     * counted and logged (type, UUID, position).
+     */
+    private void keepLastKnown(Entity entity, Exception failure, List<CompoundBinaryTag> entities) {
+        CompoundBinaryTag known = this.lastSaved.get(entity.getUUID());
+        if (known != null) {
+            entities.add(known);
+            EntitySaveFailures.kept();
+            LOGGER.warn("Entity {} {} at {} of chunk {} could not be saved: it is written with the state it was last saved with.",
+                    entity.getType(), entity.getUUID(), entity.position(), this.chunk.getPos(), failure);
+            return;
+        }
+        EntitySaveFailures.lost();
+        LOGGER.warn("Entity {} {} at {} of chunk {} could not be saved and was never saved before: it is not in the chunk that is "
+                + "written.", entity.getType(), entity.getUUID(), entity.position(), this.chunk.getPos(), failure);
+    }
+
+    /** BTC-CORE (6.3): the UUID of an entity, of the state it was stored with, when that state has one. */
+    private static UUID uuidOf(CompoundBinaryTag entity) {
+        int[] ints = entity.getIntArray("UUID");
+        return ints.length == 4 ? net.minecraft.core.UUIDUtil.uuidFromIntArray(ints) : null;
     }
 
 
