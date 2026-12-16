@@ -135,8 +135,16 @@ public class NMSSlimeChunk implements SlimeChunk {
         List<CompoundBinaryTag> tileEntities = new ArrayList<>(blockEntities.size());
 
         for (BlockEntity entity : blockEntities) {
-            CompoundTag entityNbt = entity.saveWithFullMetadata(net.minecraft.server.MinecraftServer.getServer().registryAccess());
-            tileEntities.add(Converter.convertTag(entityNbt));
+            // BTC-CORE (6.2): one block entity that cannot be saved no longer fails the whole chunk - at its unload
+            // that cost the chunk its mobs and the rest of the unload batch, at a world save the whole save. It is
+            // left out and reported, as an entity that cannot be saved is (getEntities).
+            try {
+                CompoundTag entityNbt = entity.saveWithFullMetadata(net.minecraft.server.MinecraftServer.getServer().registryAccess());
+                tileEntities.add(Converter.convertTag(entityNbt));
+            } catch (final Exception e) {
+                LOGGER.error("Could not save the block entity {} at {} of chunk {}: it is left out of the chunk's data",
+                        entity.getType(), entity.getBlockPos(), this.chunk.getPos(), e);
+            }
         }
 
         return tileEntities;

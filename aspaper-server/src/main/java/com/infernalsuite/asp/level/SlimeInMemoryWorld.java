@@ -120,6 +120,58 @@ public class SlimeInMemoryWorld implements SlimeWorld, SlimeWorldInstance {
     // Authored by: Kenox <muranelp@gmail.com>
     // Don't use the NMS live chunk in the chunk map
     public void unload(LevelChunk providedChunk, ChunkEntitySlices slices, PoiChunk poiChunk) {
+        // BTC-CORE (6.2): never thrown to the chunk system. Thrown, the failure aborted the unload of every chunk after
+        // this one in the batch (their entities then read as none), and left this one in storage as a view of a chunk
+        // that no longer holds its entities.
+        final SlimeChunk previous = getChunk(providedChunk.locX, providedChunk.locZ);
+        try {
+            storeUnloaded(providedChunk, slices, poiChunk);
+        } catch (RuntimeException failure) {
+            keepAfterFailedUnload(providedChunk, slices, previous, failure);
+        }
+    }
+
+    /**
+     * BTC-CORE (6.2): the chunk could not be converted at its unload. Its entities are what matter: they are read again
+     * from the slices, which still hold them (each one guarded). The blocks, block entities, height maps and data of the
+     * chunk are taken again from the live chunk without the optional parts (scheduled ticks, points of interest, which
+     * are rebuilt); when the blocks themselves cannot be read, the copy stored before keeps its blocks. Logged in ERROR.
+     */
+    private void keepAfterFailedUnload(LevelChunk providedChunk, ChunkEntitySlices slices, SlimeChunk previous, RuntimeException failure) {
+        final int x = providedChunk.locX;
+        final int z = providedChunk.locZ;
+        NMSSlimeChunk live = providedChunk instanceof SlimeChunkLevel slimeChunkLevel ? slimeChunkLevel.getNmsSlimeChunk()
+                : new NMSSlimeChunk(providedChunk, previous);
+        List<CompoundBinaryTag> entities = live.getEntities(slices);
+        try {
+            try {
+                live.updatePersistentDataContainer();
+            } catch (RuntimeException pdc) {
+                if (pdc != failure) failure.addSuppressed(pdc); // the chunk keeps the PDC it was last stored with
+            }
+            this.chunkStorage.put(Util.chunkPosition(x, z), new SlimeChunkSkeleton(x, z, live.getSections(), live.getHeightMaps(),
+                    live.getTileEntities(), entities, live.getExtraData(), null, null, null, null));
+            LOGGER.error("Chunk {},{} of world {} could not be converted at its unload: it is kept with its blocks and its {} entities, "
+                    + "without its scheduled ticks and points of interest.", x, z, getName(), entities.size(), failure);
+            return;
+        } catch (RuntimeException blocks) {
+            if (blocks != failure) failure.addSuppressed(blocks); // the same failure, thrown again by the same part
+        }
+        if (previous != null && !(previous instanceof NMSSlimeChunk)) {
+            this.chunkStorage.put(Util.chunkPosition(x, z), new SlimeChunkSkeleton(x, z, previous.getSections(), previous.getHeightMaps(),
+                    previous.getTileEntities(), entities, previous.getExtraData(), previous.getUpgradeData(), previous.getPoiChunkSections(),
+                    previous.getBlockTicks(), previous.getFluidTicks()));
+            LOGGER.error("Chunk {},{} of world {} could not be converted at its unload, nor its blocks read: the copy stored before is "
+                    + "kept, with the {} entities the chunk held at its unload; the blocks changed since are lost.", x, z, getName(),
+                    entities.size(), failure);
+            return;
+        }
+        // The live chunk is the only copy there is: it stays in storage, as the chunk system leaves it.
+        LOGGER.error("Chunk {},{} of world {} could not be converted at its unload, nor its blocks read, and no earlier copy is stored: "
+                + "it is left as it is in storage, and its {} entities may not be saved.", x, z, getName(), entities.size(), failure);
+    }
+
+    private void storeUnloaded(LevelChunk providedChunk, ChunkEntitySlices slices, PoiChunk poiChunk) {
         final int x = providedChunk.locX;
         final int z = providedChunk.locZ;
 

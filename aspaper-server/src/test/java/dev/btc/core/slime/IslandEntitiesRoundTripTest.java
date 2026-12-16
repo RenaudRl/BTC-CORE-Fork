@@ -283,6 +283,89 @@ class IslandEntitiesRoundTripTest {
             "the copy saved last is the one on disk, not the older unload save that was still being written");
     }
 
+    // ------------------------------------------------------------------ 6.2: the conversion of a chunk fails at its unload
+
+    /**
+     * A block entity that cannot be saved (a corrupt component on an item of a chest) threw out of the unload: the
+     * chunk was left in storage as a view of a chunk that no longer holds its entities, and the rest of the unload batch
+     * was never stored.
+     */
+    @Test
+    void a_block_entity_that_cannot_be_saved_does_not_cost_the_chunk_its_mobs_at_its_unload() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+        island.promote(); // loaded from storage: the storage holds the live chunk, there is no other copy of it
+        BlockPos chestPos = new BlockPos(CHUNK_X * 16 + 1, 64, CHUNK_Z * 16 + 1);
+        island.addBlockEntity(chestPos, savedAs(blockEntityTag("minecraft:chest", chestPos)));
+        island.addBlockEntity(chestPos.above(), throwsOnSave());
+
+        try (MockedStatic<net.minecraft.server.MinecraftServer> server = serverWithRegistries()) {
+            org.junit.jupiter.api.Assertions.assertDoesNotThrow(island::unload, "the unload of the chunk goes through");
+        }
+
+        assertSurvived(scene, island.load(island.level));
+        assertEquals(List.of(net.kyori.adventure.nbt.CompoundBinaryTag.builder().putString("id", "minecraft:chest")
+                .putInt("x", chestPos.getX()).putInt("y", chestPos.getY()).putInt("z", chestPos.getZ()).build()),
+            island.world.getChunk(CHUNK_X, CHUNK_Z).getTileEntities(), "the block entity that can be saved is kept");
+    }
+
+    /** The conversion throws elsewhere: the scheduled ticks, or the blocks themselves (then the copy stored before is kept). */
+    @ParameterizedTest
+    @ValueSource(strings = {"ticks", "sections"})
+    void a_chunk_whose_conversion_fails_at_its_unload_keeps_its_mobs(String failing) throws Exception {
+        SlimePropertyMap properties = new SlimePropertyMap();
+        properties.setValue(SlimeProperties.SAVE_BLOCK_TICKS, true);
+        Island island = new Island("island", properties);
+        Scene scene = island.populate();
+        when(island.chunk.getTicksForSerialization(org.mockito.ArgumentMatchers.anyLong()))
+            .thenReturn(new net.minecraft.world.level.chunk.ChunkAccess.PackedTicks(List.of(), List.of()));
+        try (MockedStatic<net.minecraft.server.MinecraftServer> server = serverWithRegistries()) { // the tick conversion builds its codecs from them
+            island.unload(); // a first unload that goes well: the storage holds a copy of the chunk with its mobs
+
+            if (failing.equals("ticks")) {
+                when(island.chunk.getTicksForSerialization(org.mockito.ArgumentMatchers.anyLong())).thenThrow(new IllegalStateException("a tick that cannot be encoded"));
+            } else {
+                NMSSlimeChunk unreadable = org.mockito.Mockito.spy(island.chunk.getNmsSlimeChunk());
+                org.mockito.Mockito.doThrow(new IllegalStateException("a section that cannot be encoded")).when(unreadable).getSections();
+                when(island.chunk.getNmsSlimeChunk()).thenReturn(unreadable);
+            }
+            org.junit.jupiter.api.Assertions.assertDoesNotThrow(island::unload, "the unload of the chunk goes through");
+        }
+
+        assertSurvived(scene, island.load(island.level));
+    }
+
+    private static CompoundTag blockEntityTag(String id, BlockPos pos) {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("id", id);
+        tag.putInt("x", pos.getX());
+        tag.putInt("y", pos.getY());
+        tag.putInt("z", pos.getZ());
+        return tag;
+    }
+
+    private static net.minecraft.world.level.block.entity.BlockEntity savedAs(CompoundTag tag) {
+        net.minecraft.world.level.block.entity.BlockEntity blockEntity = mock(net.minecraft.world.level.block.entity.BlockEntity.class);
+        when(blockEntity.saveWithFullMetadata(any(net.minecraft.core.HolderLookup.Provider.class))).thenReturn(tag);
+        return blockEntity;
+    }
+
+    private static net.minecraft.world.level.block.entity.BlockEntity throwsOnSave() {
+        net.minecraft.world.level.block.entity.BlockEntity blockEntity = mock(net.minecraft.world.level.block.entity.BlockEntity.class);
+        when(blockEntity.saveWithFullMetadata(any(net.minecraft.core.HolderLookup.Provider.class)))
+            .thenThrow(new IllegalStateException("an item component that cannot be encoded"));
+        return blockEntity;
+    }
+
+    /** NMSSlimeChunk#getTileEntities saves block entities with the registries of the running server. */
+    private static MockedStatic<net.minecraft.server.MinecraftServer> serverWithRegistries() {
+        net.minecraft.server.MinecraftServer server = mock(net.minecraft.server.MinecraftServer.class);
+        org.mockito.Mockito.doReturn(registries).when(server).registryAccess();
+        MockedStatic<net.minecraft.server.MinecraftServer> servers = mockStatic(net.minecraft.server.MinecraftServer.class);
+        servers.when(net.minecraft.server.MinecraftServer::getServer).thenReturn(server);
+        return servers;
+    }
+
     // ------------------------------------------------------------------ what survives
 
     private static void assertSurvived(Scene scene, List<Entity> reloaded) throws Exception {
@@ -435,6 +518,13 @@ class IslandEntitiesRoundTripTest {
         /** The chunk becomes the live one of the world, as at the load callback of a SlimeChunkLevel. */
         void promote() {
             world.promoteInChunkStorage(chunk);
+        }
+
+        @SuppressWarnings("unchecked")
+        void addBlockEntity(BlockPos pos, net.minecraft.world.level.block.entity.BlockEntity blockEntity) throws ReflectiveOperationException {
+            Field field = net.minecraft.world.level.chunk.ChunkAccess.class.getDeclaredField("blockEntities");
+            field.setAccessible(true);
+            ((Map<BlockPos, net.minecraft.world.level.block.entity.BlockEntity>) field.get(chunk)).put(pos, blockEntity);
         }
 
         /** What the loader of the Slime world serves for the chunk, as entities of {@code into}. */
