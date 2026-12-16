@@ -39,7 +39,9 @@ import org.mockito.MockedStatic;
  * Drops thrown while an item is used on a block belong to the block change the use makes: when a
  * protection plugin cancels the BlockPlaceEvent the block snapshots are put back, and the drops (the
  * hanging roots of a hoed rooted dirt, the contents of a chest an end portal swallows) must go with them,
- * or the player keeps both the block and its drops. Same fix as PaperMC/Paper#14432 (GPL-3.0).
+ * or the player keeps both the block and its drops. Since Paper 26.3 build 277 the fix is Paper's own
+ * (eaf2b8ecb2, "Don't leak drops of reverted block changes", PaperMC/Paper#14432); BTC patch 0037, which
+ * carried the same change, was dropped, and this test now guards the upstream code.
  */
 class RevertedUseOnDropsTest {
 
