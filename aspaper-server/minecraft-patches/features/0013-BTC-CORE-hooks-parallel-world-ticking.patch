@@ -397,7 +397,7 @@ index 025b9984f2f6f8b10532eb3a8438bc04354be522..4792362244e1ed495ad75b844a1623c3
          // Paper start - extra debug info
          if (entity.valid) {
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 83201ed2730f52fd9991eee5b9181e65e32a977a..dc1a66cba126786976e5f05f714fa6386c20e39a 100644
+index c7a0709a28807ce6f961efd66a30db0539846c33..151373317515e83279e5947c9f6e084ef7200ec3 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -256,6 +256,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -425,7 +425,7 @@ index 83201ed2730f52fd9991eee5b9181e65e32a977a..dc1a66cba126786976e5f05f714fa638
          // CraftBukkit start
          if (this.joining) {
              this.joining = false;
-@@ -1545,12 +1547,20 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -1546,12 +1548,20 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
  
      @Override
      public @Nullable ServerPlayer teleport(TeleportTransition transition) { // Paper - make non-final
@@ -447,7 +447,7 @@ index 83201ed2730f52fd9991eee5b9181e65e32a977a..dc1a66cba126786976e5f05f714fa638
              this.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.NO_RESPAWN_BLOCK_AVAILABLE, 0.0F));
          }
  
-@@ -1560,6 +1570,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -1561,6 +1571,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
          // CraftBukkit start
          ResourceKey<net.minecraft.world.level.dimension.LevelStem> oldLevelTypeKey = oldLevel.getTypeKey();
  
@@ -455,7 +455,7 @@ index 83201ed2730f52fd9991eee5b9181e65e32a977a..dc1a66cba126786976e5f05f714fa638
          org.bukkit.Location enter = this.getBukkitEntity().getLocation();
          PositionMoveRotation absolutePosition = PositionMoveRotation.calculateAbsolute(PositionMoveRotation.of(this), PositionMoveRotation.of(transition), transition.relatives());
          org.bukkit.Location exit = org.bukkit.craftbukkit.util.CraftLocation.toBukkit(absolutePosition.position(), newLevel, absolutePosition.yRot(), absolutePosition.xRot());
-@@ -1579,7 +1590,15 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -1580,7 +1591,15 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
          if (!newExit.equals(exit)) {
              newLevel = ((org.bukkit.craftbukkit.CraftWorld) newExit.getWorld()).getHandle();
              transition = transition.withChangedLocation(newExit).withVelocity(Vec3.ZERO).withRelatives(Set.of());
@@ -471,7 +471,7 @@ index 83201ed2730f52fd9991eee5b9181e65e32a977a..dc1a66cba126786976e5f05f714fa638
          // CraftBukkit end
          if (!transition.asPassenger()) {
              this.removeVehicle();
-@@ -1593,6 +1612,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -1594,6 +1613,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
          }
  
          this.isChangingDimension = true;
@@ -479,7 +479,7 @@ index 83201ed2730f52fd9991eee5b9181e65e32a977a..dc1a66cba126786976e5f05f714fa638
          LevelData levelData = newLevel.getLevelData();
          this.connection.restartClientLoadTimerAfterRespawn(); // Paper - reset client world load status on cross-dimension teleport
          this.connection.send(new ClientboundRespawnPacket(this.createCommonSpawnInfo(newLevel), ClientboundRespawnPacket.KEEP_ALL_DATA));
-@@ -1883,6 +1903,14 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -1884,6 +1904,14 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
              return OptionalInt.empty();
          }
  
@@ -494,7 +494,7 @@ index 83201ed2730f52fd9991eee5b9181e65e32a977a..dc1a66cba126786976e5f05f714fa638
          if (false && this.containerMenu != this.inventoryMenu) { // CraftBukkit - SPIGOT-6552: Handle inventory closing in CraftEventFactory#callInventoryOpenEventWithTitle(...)
              this.closeContainer();
          }
-@@ -1949,6 +1977,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -1950,6 +1978,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
  
      @Override
      public void openHorseInventory(final AbstractHorse horse, final Container container) {
@@ -502,7 +502,7 @@ index 83201ed2730f52fd9991eee5b9181e65e32a977a..dc1a66cba126786976e5f05f714fa638
          // CraftBukkit start - Inventory open hook
          this.nextContainerCounter(); // Moved up from below
          AbstractContainerMenu menu = new HorseInventoryMenu(this.containerCounter, this.getInventory(), container, horse, horse.getInventoryColumns());
-@@ -1973,6 +2002,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -1974,6 +2003,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
  
      @Override
      public void openNautilusInventory(final AbstractNautilus nautilus, final Container container) {
@@ -510,7 +510,7 @@ index 83201ed2730f52fd9991eee5b9181e65e32a977a..dc1a66cba126786976e5f05f714fa638
          // Paper start - Inventory open hook
          this.nextContainerCounter(); // moved up from below
          AbstractContainerMenu menu = new NautilusInventoryMenu(this.containerCounter, this.getInventory(), container, nautilus, nautilus.getInventoryColumns());
-@@ -2018,6 +2048,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -2019,6 +2049,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
      }
      @Override
      public void closeContainer(org.bukkit.event.inventory.InventoryCloseEvent.Reason reason) {
@@ -770,10 +770,10 @@ index 96bc57fbd234e7f9ae578ded1cc2eaaaf23438b9..928e72f48bfbc55054519efd0ea34d26
  
      @Override
 diff --git a/net/minecraft/world/item/ItemStack.java b/net/minecraft/world/item/ItemStack.java
-index 284b3f1dacf975cfb263ed44478993326637f4d2..e907eff7735ccaceb0257f675b9c033bb3e063b3 100644
+index 00e76e19b15d26164c5f16203c56654666337ed2..72ec32896ff070fc645df05cc78537a2c5bff9a8 100644
 --- a/net/minecraft/world/item/ItemStack.java
 +++ b/net/minecraft/world/item/ItemStack.java
-@@ -404,8 +404,8 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+@@ -411,8 +411,8 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
                  capturedBlockEntities = new java.util.ArrayList<>(level.capturedBlockEntities.values());
                  level.capturedBlockEntities.clear();
  

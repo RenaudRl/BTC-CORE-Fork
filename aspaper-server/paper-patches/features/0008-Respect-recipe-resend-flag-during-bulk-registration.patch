@@ -9,10 +9,10 @@ reload the complete client recipe book and trip the watchdog. The recipe
 manager batch boundary keeps NMS display indexes consistent and finalizes once.
 
 diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
-index 99a7685748b15677b103f330b95c2146c130645a..f2466f2477e002d2b10fdaf93bcf28a9b0000601 100644
+index ae18ee27394f04e236d6753e8b4dfb71dc6d4717..05013f25d06f3c5606f5317482f64fe196db9d98 100644
 --- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
 +++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
-@@ -1077,6 +1077,7 @@ public final class CraftServer implements Server {
+@@ -1079,6 +1079,7 @@ public final class CraftServer implements Server {
  
      @Override
      public void updateRecipes() {
@@ -20,7 +20,7 @@ index 99a7685748b15677b103f330b95c2146c130645a..f2466f2477e002d2b10fdaf93bcf28a9
          this.playerList.reloadRecipes();
      }
      // Paper end - API for updating recipes on clients
-@@ -1456,6 +1457,29 @@ public final class CraftServer implements Server {
+@@ -1458,6 +1459,29 @@ public final class CraftServer implements Server {
          return true;
      }
  
@@ -50,7 +50,7 @@ index 99a7685748b15677b103f330b95c2146c130645a..f2466f2477e002d2b10fdaf93bcf28a9
      @Override
      public boolean addRecipes(Iterable<Recipe> recipes) {
          org.spigotmc.AsyncCatcher.catchOp("Recipes Add");
-@@ -1675,6 +1699,23 @@ public final class CraftServer implements Server {
+@@ -1677,6 +1701,23 @@ public final class CraftServer implements Server {
          return anyRemoved;
      }
  

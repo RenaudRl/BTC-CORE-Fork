@@ -6,10 +6,10 @@ Subject: [PATCH] BTC-CORE hooks: /paper reload applies btccore.yml's packet
 
 
 diff --git a/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java b/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java
-index de9a78d5b20d13a114591e986e990b4bd973097a..931c6de43428c9ec771bf8a6a15d9c3992cd4d3b 100644
+index 53ff8437661cfe35729598b8665cbc44d59ae087..ad58906b675f3652cdb4965c60e1d1d361ff3006 100644
 --- a/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java
 +++ b/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java
-@@ -336,6 +336,7 @@ public class PaperConfigurations extends Configurations<GlobalConfiguration, Wor
+@@ -340,6 +340,7 @@ public class PaperConfigurations extends Configurations<GlobalConfiguration, Wor
              for (ServerLevel level : server.getAllLevels()) {
                  this.createWorldConfig(createWorldContextMap(level), reloader(this.worldConfigClass, level.paperConfig()));
              }

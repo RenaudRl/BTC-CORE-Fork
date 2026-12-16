@@ -35,7 +35,7 @@ index a66d8fe21b7c162340ea2f6ac0b02de6093ad3b8..95ff94d633f5b3b8eb9861aa547deb07
      private ClientboundSectionBlocksUpdatePacket(final FriendlyByteBuf input) {
          this.sectionPos = SectionPos.STREAM_CODEC.decode(input);
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index d7c3a69b6eefd695943110a408bf4cfff882b821..83201ed2730f52fd9991eee5b9181e65e32a977a 100644
+index eaa5f8782a22a43b779ff0a31cbea8725229b45f..c7a0709a28807ce6f961efd66a30db0539846c33 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -235,6 +235,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -46,7 +46,7 @@ index d7c3a69b6eefd695943110a408bf4cfff882b821..83201ed2730f52fd9991eee5b9181e65
      private final MinecraftServer server;
      public final ServerPlayerGameMode gameMode;
      private final PlayerAdvancements advancements;
-@@ -2183,6 +2184,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -2184,6 +2185,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
      public void disconnect() {
          this.disconnected = true;
          this.gameMode.btcResetServerDriven(false); // BTCCore - server-driven digging: erase the crack the others see; no view to restore
@@ -54,7 +54,7 @@ index d7c3a69b6eefd695943110a408bf4cfff882b821..83201ed2730f52fd9991eee5b9181e65
          this.ejectPassengers();
  
          // Paper start - Workaround vehicle not tracking the passenger disconnection dismount
-@@ -2770,6 +2772,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -2771,6 +2773,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
      }
  
      public void setServerLevel(final ServerLevel level) {

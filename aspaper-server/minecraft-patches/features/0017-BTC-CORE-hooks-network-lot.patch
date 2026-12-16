@@ -64,10 +64,10 @@ index 1428ce80e8316a24cfca7b6aafdea8588a5a790e..daf52ae38be038bbbb8478167f79f635
              writeSlow(output, value);
          }
 diff --git a/net/minecraft/server/level/ServerEntity.java b/net/minecraft/server/level/ServerEntity.java
-index 48eaad3bf8093d921812a126a9414b23d1fd5bf8..89208b1bb924ab19078e54b5b1f8eef59df4db38 100644
+index a2317244b127d3f450cb7fd70c0f1ac9029c4e8e..39c449cd6e50fe00113def8b2853e62dd2e0d03d 100644
 --- a/net/minecraft/server/level/ServerEntity.java
 +++ b/net/minecraft/server/level/ServerEntity.java
-@@ -193,9 +193,18 @@ public class ServerEntity {
+@@ -195,9 +195,18 @@ public class ServerEntity {
                      packet = this.createMovePacket(position, yRotn, xRotn, shouldSendPosition, shouldSendRotation);
                  }
  
@@ -87,7 +87,7 @@ index 48eaad3bf8093d921812a126a9414b23d1fd5bf8..89208b1bb924ab19078e54b5b1f8eef5
                      if (diff > 1.0E-7 || diff > 0.0 && movement.lengthSqr() == 0.0) {
                          this.lastSentMovement = movement;
                          if (this.entity instanceof AbstractHurtingProjectile projectile) {
-@@ -208,7 +217,14 @@ public class ServerEntity {
+@@ -210,7 +219,14 @@ public class ServerEntity {
                                          )
                                      )
                                  );

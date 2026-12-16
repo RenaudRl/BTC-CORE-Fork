@@ -153,10 +153,10 @@ index 69cdd304d255d52c9b7dc9b6a33ffdb630b79abe..3d85bd2a9bf33ba00283e6b132376101
 +    // BTCCore end - parallel-world-ticking
  }
 diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
-index f2466f2477e002d2b10fdaf93bcf28a9b0000601..25b4ed7be226d5a1781e71318025c0be0aee8d91 100644
+index 05013f25d06f3c5606f5317482f64fe196db9d98..a83ce158512206200ed9250dc42999ecc2c1f41c 100644
 --- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
 +++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
-@@ -1150,6 +1150,7 @@ public final class CraftServer implements Server {
+@@ -1152,6 +1152,7 @@ public final class CraftServer implements Server {
          Preconditions.checkState(this.console.getAllLevels().iterator().hasNext(), "Cannot create additional worlds on STARTUP");
          //Preconditions.checkState(!this.console.isIteratingOverLevels, "Cannot create a world while worlds are being ticked"); // Paper - Cat - Temp disable. We'll see how this goes.
          Preconditions.checkArgument(creator != null, "WorldCreator cannot be null");
@@ -164,7 +164,7 @@ index f2466f2477e002d2b10fdaf93bcf28a9b0000601..25b4ed7be226d5a1781e71318025c0be
  
          // BTCCore start - world.overworld-only: refuse any nether/end world, whoever asks for it
          if (dev.btc.core.config.BTCCoreConfig.isDimensionBlocked(creator.environment().name())) {
-@@ -1316,6 +1317,7 @@ public final class CraftServer implements Server {
+@@ -1318,6 +1319,7 @@ public final class CraftServer implements Server {
          if (world == null) {
              return false;
          }
@@ -173,10 +173,10 @@ index f2466f2477e002d2b10fdaf93bcf28a9b0000601..25b4ed7be226d5a1781e71318025c0be
          ServerLevel handle = ((CraftWorld) world).getHandle();
  
 diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
-index 562119e379938476206e71e4ab23ce85bbabb0ff..b7bb4b6d570e6da0e3f9f6db56273247fd9b4720 100644
+index 6ae2d2344bb98417a110e814f4bea834cb5ee5e6..5437150a632e646dfd31b1d37b07369d851e1552 100644
 --- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
 +++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
-@@ -468,6 +468,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+@@ -469,6 +469,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
      @Override
      public boolean unloadChunkRequest(int x, int z) {
          org.spigotmc.AsyncCatcher.catchOp("chunk unload"); // Spigot
@@ -184,7 +184,7 @@ index 562119e379938476206e71e4ab23ce85bbabb0ff..b7bb4b6d570e6da0e3f9f6db56273247
          if (this.isChunkLoaded(x, z)) {
              this.world.getChunkSource().removeTicketWithRadius(TicketType.PLUGIN, new ChunkPos(x, z), 1);
          }
-@@ -493,6 +494,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+@@ -494,6 +495,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
  
      @Override
      public boolean refreshChunk(int x, int z) {
@@ -192,7 +192,7 @@ index 562119e379938476206e71e4ab23ce85bbabb0ff..b7bb4b6d570e6da0e3f9f6db56273247
          ChunkHolder playerChunk = this.world.getChunkSource().chunkMap.getVisibleChunkIfPresent(ChunkPos.pack(x, z));
          if (playerChunk == null) return false;
  
-@@ -544,6 +546,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+@@ -545,6 +547,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
      @Override
      public boolean loadChunk(int x, int z, boolean generate) {
          org.spigotmc.AsyncCatcher.catchOp("chunk load"); // Spigot
@@ -200,7 +200,7 @@ index 562119e379938476206e71e4ab23ce85bbabb0ff..b7bb4b6d570e6da0e3f9f6db56273247
          warnUnsafeChunk("loading a faraway chunk", x, z); // Paper
          ChunkAccess chunk = this.world.getChunkSource().getChunk(x, z, generate || isChunkGenerated(x, z) ? ChunkStatus.FULL : ChunkStatus.EMPTY, true); // Paper
  
-@@ -756,6 +759,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+@@ -757,6 +760,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
  
      @Override
      public boolean generateTree(Location loc, TreeType type, BlockChangeDelegate delegate) {
@@ -208,7 +208,7 @@ index 562119e379938476206e71e4ab23ce85bbabb0ff..b7bb4b6d570e6da0e3f9f6db56273247
          this.world.captureTreeGeneration = true;
          this.world.captureBlockStates = true;
          List<org.bukkit.craftbukkit.block.CraftBlockState> capturedBlockStates;
-@@ -857,6 +861,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+@@ -900,6 +904,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
      }
  
      private boolean createExplosion(double x, double y, double z, float power, boolean setFire, boolean breakBlocks, Entity source, Consumer<net.minecraft.world.level.ServerExplosion> configurator) {
@@ -216,7 +216,7 @@ index 562119e379938476206e71e4ab23ce85bbabb0ff..b7bb4b6d570e6da0e3f9f6db56273247
          // Paper end - expand explosion API
          net.minecraft.world.level.Level.ExplosionInteraction explosionType;
          if (!breakBlocks) {
-@@ -916,6 +921,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+@@ -959,6 +964,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
  
      @Override
      public int getHighestBlockYAt(int x, int z, org.bukkit.HeightMap heightMap) {
@@ -224,7 +224,7 @@ index 562119e379938476206e71e4ab23ce85bbabb0ff..b7bb4b6d570e6da0e3f9f6db56273247
          warnUnsafeChunk("getting a faraway chunk", x >> 4, z >> 4); // Paper
          // Transient load for this tick
          return this.world.getChunk(x >> 4, z >> 4).getHeight(CraftHeightMap.toNMS(heightMap), x, z);
-@@ -931,6 +937,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+@@ -974,6 +980,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
      @Override
      public void setBiome(int x, int y, int z, Holder<net.minecraft.world.level.biome.Biome> biome) {
          BlockPos pos = new BlockPos(x, 0, z);
@@ -232,7 +232,7 @@ index 562119e379938476206e71e4ab23ce85bbabb0ff..b7bb4b6d570e6da0e3f9f6db56273247
          if (this.world.hasChunkAt(pos)) {
              net.minecraft.world.level.chunk.LevelChunk chunk = this.world.getChunkAt(pos);
  
-@@ -1876,6 +1883,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+@@ -1919,6 +1926,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
  
      @Override
      public void sendGameEvent(Entity sourceEntity, org.bukkit.GameEvent gameEvent, Vector position) {
@@ -368,10 +368,10 @@ index ec3343ecbe68b1c2a33f85edb3b527363affa9ba..99cc039104a735e8eed74b000cc16df3
  
          // Modelled off Player#hasCorrectToolForDrops
 diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
-index 7f6d86ac286fc46c4b4b56367077419233ce33b4..e4e43bef2317c1589ed271e43fecbd7dc1994eee 100644
+index 53d93ded4ce448d833861c10f6d4a7b9700f6b54..0adccd543b8388197cef81e3e3eb0a977c70a5c2 100644
 --- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
 +++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
-@@ -307,6 +307,14 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+@@ -316,6 +316,14 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
          Preconditions.checkState(!this.entity.generation, "Cannot teleport entity to an other world during world generation");
          location.checkFinite();
  
@@ -387,10 +387,10 @@ index 7f6d86ac286fc46c4b4b56367077419233ce33b4..e4e43bef2317c1589ed271e43fecbd7d
      }
  
 diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftHumanEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftHumanEntity.java
-index eb8ea3efb3e8ee77c4e766697d71f0632c0ff9b7..b5d137fac54934717b0a1722f4176a7aac6a966e 100644
+index b461beae03e0228f7a6de2f133b548deb925bd02..4c4289f6786884a251e1c4b2b124248b34ae2c67 100644
 --- a/src/main/java/org/bukkit/craftbukkit/entity/CraftHumanEntity.java
 +++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftHumanEntity.java
-@@ -327,6 +327,7 @@ public class CraftHumanEntity extends CraftLivingEntity implements HumanEntity {
+@@ -335,6 +335,7 @@ public class CraftHumanEntity extends CraftLivingEntity implements HumanEntity {
  
      @Override
      public InventoryView openInventory(Inventory inventory) {
@@ -398,7 +398,7 @@ index eb8ea3efb3e8ee77c4e766697d71f0632c0ff9b7..b5d137fac54934717b0a1722f4176a7a
          if (!(this.getHandle() instanceof ServerPlayer)) return null;
          ServerPlayer player = (ServerPlayer) this.getHandle();
          AbstractContainerMenu formerContainer = this.getHandle().containerMenu;
-@@ -393,6 +394,10 @@ public class CraftHumanEntity extends CraftLivingEntity implements HumanEntity {
+@@ -401,6 +402,10 @@ public class CraftHumanEntity extends CraftLivingEntity implements HumanEntity {
  
      @Override
      public InventoryView openWorkbench(Location location, boolean force) {
@@ -409,7 +409,7 @@ index eb8ea3efb3e8ee77c4e766697d71f0632c0ff9b7..b5d137fac54934717b0a1722f4176a7a
          if (location == null) {
              location = this.getLocation();
          }
-@@ -411,6 +416,10 @@ public class CraftHumanEntity extends CraftLivingEntity implements HumanEntity {
+@@ -419,6 +424,10 @@ public class CraftHumanEntity extends CraftLivingEntity implements HumanEntity {
  
      @Override
      public InventoryView openEnchanting(Location location, boolean force) {
@@ -420,7 +420,7 @@ index eb8ea3efb3e8ee77c4e766697d71f0632c0ff9b7..b5d137fac54934717b0a1722f4176a7a
          if (location == null) {
              location = this.getLocation();
          }
-@@ -445,6 +454,7 @@ public class CraftHumanEntity extends CraftLivingEntity implements HumanEntity {
+@@ -453,6 +462,7 @@ public class CraftHumanEntity extends CraftLivingEntity implements HumanEntity {
      @Override
      public void openInventory(InventoryView inventory) {
          Preconditions.checkArgument(this.equals(inventory.getPlayer()), "InventoryView must belong to the opening player");
@@ -428,7 +428,7 @@ index eb8ea3efb3e8ee77c4e766697d71f0632c0ff9b7..b5d137fac54934717b0a1722f4176a7a
          if (!(this.getHandle() instanceof ServerPlayer)) return; // TODO: NPC support?
          if (((ServerPlayer) this.getHandle()).connection == null) return;
          if (this.getHandle().containerMenu != this.getHandle().inventoryMenu) {
-@@ -503,6 +513,7 @@ public class CraftHumanEntity extends CraftLivingEntity implements HumanEntity {
+@@ -511,6 +521,7 @@ public class CraftHumanEntity extends CraftLivingEntity implements HumanEntity {
      @Override
      public InventoryView openMerchant(Merchant merchant, boolean force) {
          Preconditions.checkNotNull(merchant, "merchant cannot be null");
@@ -436,7 +436,7 @@ index eb8ea3efb3e8ee77c4e766697d71f0632c0ff9b7..b5d137fac54934717b0a1722f4176a7a
  
          if (!force && merchant.isTrading()) {
              return null;
-@@ -566,6 +577,10 @@ public class CraftHumanEntity extends CraftLivingEntity implements HumanEntity {
+@@ -574,6 +585,10 @@ public class CraftHumanEntity extends CraftLivingEntity implements HumanEntity {
  
      private InventoryView openInventory(Location location, boolean force, Material material) {
          org.spigotmc.AsyncCatcher.catchOp("open" + material);
@@ -448,10 +448,10 @@ index eb8ea3efb3e8ee77c4e766697d71f0632c0ff9b7..b5d137fac54934717b0a1722f4176a7a
              location = this.getLocation();
          }
 diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
-index f51f05ff0b0b55e5f4ea3b04d9d4616cbdb942f4..f1ae94e0f30a7a26158ebf743df6ce987875a56c 100644
+index 5acf2cfcd939708bf7845dfbc9dc36ff80add8c1..a4347674bb1cae3b3eb8ae8a2daba5df7e79bb01 100644
 --- a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
 +++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
-@@ -3052,6 +3052,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+@@ -3056,6 +3056,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
  
          @Override
          public void respawn() {
@@ -460,10 +460,10 @@ index f51f05ff0b0b55e5f4ea3b04d9d4616cbdb942f4..f1ae94e0f30a7a26158ebf743df6ce98
                  CraftPlayer.this.server.getServer().getPlayerList().respawn(CraftPlayer.this.getHandle(), false, Entity.RemovalReason.KILLED, org.bukkit.event.player.PlayerRespawnEvent.RespawnReason.PLUGIN);
              }
 diff --git a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
-index 789182369b5c339852743c1561f51d07a194abfd..5d843e669b0283dee0d6678b550697e573fc0c05 100644
+index eab5b82cd40e43b155da23a7ecd749abe8616cd7..f87cc300441ee2b05ea90ed42f14646c33db848b 100644
 --- a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
 +++ b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
-@@ -937,7 +937,7 @@ public class CraftEventFactory {
+@@ -942,7 +942,7 @@ public class CraftEventFactory {
          return false;
      }
  
@@ -472,7 +472,7 @@ index 789182369b5c339852743c1561f51d07a194abfd..5d843e669b0283dee0d6678b550697e5
  
      public static boolean handleBlockSpreadEvent(LevelAccessor level, BlockPos source, BlockPos target, net.minecraft.world.level.block.state.BlockState state, @net.minecraft.world.level.block.Block.UpdateFlags int flags) {
          return handleBlockSpreadEvent(level, source, target, state, flags, false);
-@@ -953,7 +953,8 @@ public class CraftEventFactory {
+@@ -958,7 +958,8 @@ public class CraftEventFactory {
          CraftBlockState snapshot = CraftBlockStates.getBlockState(level, target);
          snapshot.setBlock(state);
  

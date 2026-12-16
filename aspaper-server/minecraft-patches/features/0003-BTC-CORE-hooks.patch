@@ -174,7 +174,7 @@ index 33cd321e7677549bb1c05155d22e7aa84d166ae2..025b9984f2f6f8b10532eb3a8438bc04
          this.pathTypesByPosCache.invalidate(pos);
          if (this.paperConfig().misc.updatePathfindingOnBlockUpdate) { // Paper - option to disable pathfinding updates
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 3858cc2c5a6af580696525b0d4d57afbd7c31daf..d7c3a69b6eefd695943110a408bf4cfff882b821 100644
+index 4c531debbc411f0301eb3053f6f919ea1ce16e68..eaa5f8782a22a43b779ff0a31cbea8725229b45f 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -746,6 +746,12 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -190,7 +190,7 @@ index 3858cc2c5a6af580696525b0d4d57afbd7c31daf..d7c3a69b6eefd695943110a408bf4cff
          if (this.containerMenu != this.inventoryMenu && (this.isImmobile() || !this.containerMenu.stillValid(this))) { // Paper - Prevent opening inventories when frozen
              this.closeContainer(org.bukkit.event.inventory.InventoryCloseEvent.Reason.CANT_USE); // Paper - Inventory close reason
              this.containerMenu = this.inventoryMenu;
-@@ -1153,6 +1159,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -1154,6 +1160,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
          if (this.isRemoved()) {
              return;
          }
@@ -198,7 +198,7 @@ index 3858cc2c5a6af580696525b0d4d57afbd7c31daf..d7c3a69b6eefd695943110a408bf4cff
          List<DefaultDrop> loot = new java.util.ArrayList<>(this.getInventory().getContainerSize()); // Paper - Restore vanilla drops behavior
          boolean keepInventory = this.level().getGameRules().get(GameRules.KEEP_INVENTORY) || this.isSpectator();
          if (!keepInventory) {
-@@ -2175,6 +2182,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -2176,6 +2183,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
  
      public void disconnect() {
          this.disconnected = true;
@@ -976,10 +976,10 @@ index 745f26d36a30a9f570bc989b97002c2723db4ba8..fb189cca94d872036d3b3f2e91aed0ab
              this.timeToTick = java.util.Objects.requireNonNullElse(level.paperConfig().tickRates.sensor.get(body.getType(), this.configKey), this.scanRate); // Paper - configurable sensor tick rate and timings
              this.updateTargetingConditionRanges(body);
 diff --git a/net/minecraft/world/entity/player/Player.java b/net/minecraft/world/entity/player/Player.java
-index 61609199068ac89ee4fcb9890fa75c720b6c0408..13193a0a098200a4441b0e747f830b37cf074486 100644
+index 49c63e883dca648a4ad6329b37da02b1aeeb95ac..1019d4554a8c88dce82f2ea19dc3d6692e888e5d 100644
 --- a/net/minecraft/world/entity/player/Player.java
 +++ b/net/minecraft/world/entity/player/Player.java
-@@ -662,6 +662,13 @@ public abstract class Player extends Avatar implements ContainerUser {
+@@ -671,6 +671,13 @@ public abstract class Player extends Avatar implements ContainerUser {
              speed += (float)this.getAttributeValue(Attributes.MINING_EFFICIENCY);
          }
  
@@ -993,7 +993,7 @@ index 61609199068ac89ee4fcb9890fa75c720b6c0408..13193a0a098200a4441b0e747f830b37
          if (MobEffectUtil.hasDigSpeed(this)) {
              speed *= 1.0F + (MobEffectUtil.getDigSpeedAmplification(this) + 1) * 0.2F;
          }
-@@ -672,7 +679,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+@@ -681,7 +688,7 @@ public abstract class Player extends Avatar implements ContainerUser {
              speed *= scale;
          }
  
@@ -1002,7 +1002,7 @@ index 61609199068ac89ee4fcb9890fa75c720b6c0408..13193a0a098200a4441b0e747f830b37
          if (this.isEyeInFluid(FluidTags.WATER)) {
              speed *= (float)this.getAttribute(Attributes.SUBMERGED_MINING_SPEED).getValue();
          }
-@@ -683,6 +690,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+@@ -692,6 +699,7 @@ public abstract class Player extends Avatar implements ContainerUser {
  
          return speed;
      }

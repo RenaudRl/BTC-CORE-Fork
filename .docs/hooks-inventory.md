@@ -2,7 +2,7 @@
 
 > Genere par `scripts/check-btccore-patches.py --markdown`. Ne pas editer a la main.
 
-**411 hooks** repartis sur 185 fichiers.
+**406 hooks** repartis sur 184 fichiers.
 
 Les hooks sont des patches Paperweight appliques par `git am`. Un hook qui ne s'applique plus fait echouer le build ; il n'y a plus de no-op silencieux.
 
@@ -287,13 +287,7 @@ Les hooks sont des patches Paperweight appliques par `git am`. Un hook qui ne s'
 |---|---|---|
 | `net/minecraft/world/level/storage/CommandStorage.java` | 1 | pwt-thread-local: put() runs on the thread of whichever world executes /data |
 
-## `aspaper-server/minecraft-patches/features/0037-BTC-CORE-hooks-drops-of-a-reverted-item-use-stay-out.patch`
-
-| Fichier | Hunks | Options btccore.yml |
-|---|---|---|
-| `net/minecraft/world/item/ItemStack.java` | 5 | reverted-use-on-drops: items thrown by the use wait until the block changes are accepted (PaperMC/Paper#14432, GPL-3.0), reverted-use-on-drops |
-
-## `aspaper-server/minecraft-patches/features/0038-BTC-CORE-hooks-a-cancelled-shot-event-keeps-the-ammo.patch`
+## `aspaper-server/minecraft-patches/features/0037-BTC-CORE-hooks-a-cancelled-shot-event-keeps-the-ammo.patch`
 
 | Fichier | Hunks | Options btccore.yml |
 |---|---|---|
@@ -302,45 +296,45 @@ Les hooks sont des patches Paperweight appliques par `git am`. Un hook qui ne s'
 | `net/minecraft/world/item/ProjectileWeaponItem.java` | 7 | cancelled-shot-keeps-ammo: the ammo of a shot is taken once the shot event is accepted (PaperMC/Paper#12124 via Leaf 0176, GPL-3.0), cancelled-shot-keeps-ammo, cancelled-shot-keeps-ammo: one event per projectile, announcing whether the ammo will be taken, cancelled-shot-keeps-ammo: the shot is on its way, so the ammo goes and the sound plays |
 | `net/minecraft/world/level/Level.java` | 1 | cancelled-shot-keeps-ammo: set when ammo is drawn, read by the shot of the same call on the same world thread |
 
-## `aspaper-server/minecraft-patches/features/0039-BTC-CORE-hooks-the-random-of-enchanting-tables-is-th.patch`
+## `aspaper-server/minecraft-patches/features/0038-BTC-CORE-hooks-the-random-of-enchanting-tables-is-th.patch`
 
 | Fichier | Hunks | Options btccore.yml |
 |---|---|---|
 | `net/minecraft/world/level/block/entity/EnchantingTableBlockEntity.java` | 1 | thread-local-random-sources: a LegacyRandomSource throws when worlds ticking in parallel draw from it at once (idea of Luminol 0004) |
 
-## `aspaper-server/minecraft-patches/features/0040-BTC-CORE-hooks-an-accepted-crossbow-shot-always-unlo.patch`
+## `aspaper-server/minecraft-patches/features/0039-BTC-CORE-hooks-an-accepted-crossbow-shot-always-unlo.patch`
 
 | Fichier | Hunks | Options btccore.yml |
 |---|---|---|
 | `net/minecraft/world/item/ProjectileWeaponItem.java` | 2 | — |
 
-## `aspaper-server/minecraft-patches/features/0041-BTC-CORE-hooks-the-skeleton-horse-trap-keeps-its-goa.patch`
+## `aspaper-server/minecraft-patches/features/0040-BTC-CORE-hooks-the-skeleton-horse-trap-keeps-its-goa.patch`
 
 | Fichier | Hunks | Options btccore.yml |
 |---|---|---|
 | `net/minecraft/world/entity/animal/equine/SkeletonHorse.java` | 1 | skeleton-trap-goal-stays: the goal ends the trap while the selector walks its goals, skeleton-trap-goal-stays: removing the goal here shifts the set the selector is walking (Leaf 0278, GPL-3.0), skeleton-trap-goal-stays |
 | `net/minecraft/world/entity/animal/equine/SkeletonTrapGoal.java` | 2 | skeleton-trap-goal-stays, skeleton-trap-goal-stays: the goal outlives the trap now, so it no longer pins the players it last saw |
 
-## `aspaper-server/minecraft-patches/features/0042-BTC-CORE-hooks-optional-ticket-on-the-chunk-a-player.patch`
+## `aspaper-server/minecraft-patches/features/0041-BTC-CORE-hooks-optional-ticket-on-the-chunk-a-player.patch`
 
 | Fichier | Hunks | Options btccore.yml |
 |---|---|---|
 | `ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java` | 1 | join-chunk-ticket: the timeout is set from btccore.yml when the ticket is added (Paper#11398 via Leaf 0191, GPL-3.0) |
 | `net/minecraft/server/players/PlayerList.java` | 1 | join-chunk-ticket |
 
-## `aspaper-server/minecraft-patches/features/0043-BTC-CORE-hooks-optional-guard-so-zombie-reinforcemen.patch`
+## `aspaper-server/minecraft-patches/features/0042-BTC-CORE-hooks-optional-guard-so-zombie-reinforcemen.patch`
 
 | Fichier | Hunks | Options btccore.yml |
 |---|---|---|
 | `net/minecraft/world/entity/monster/zombie/Zombie.java` | 1 | chunk-load-guards.zombie-reinforcements (Paper#11175 via Leaf 0144, GPL-3.0) |
 
-## `aspaper-server/minecraft-patches/features/0044-BTC-CORE-hooks-optional-guard-so-phantom-spawns-do-n.patch`
+## `aspaper-server/minecraft-patches/features/0043-BTC-CORE-hooks-optional-guard-so-phantom-spawns-do-n.patch`
 
 | Fichier | Hunks | Options btccore.yml |
 |---|---|---|
 | `net/minecraft/world/level/levelgen/PhantomSpawner.java` | 1 | chunk-load-guards.phantom-spawns: no chunk is loaded to read the spot (MultiPaper via Gale, Leaf 0062, GPL-3.0), chunk-load-guards.phantom-spawns |
 
-## `aspaper-server/minecraft-patches/features/0045-BTC-CORE-hooks-optional-budget-for-the-chunks-projec.patch`
+## `aspaper-server/minecraft-patches/features/0044-BTC-CORE-hooks-optional-budget-for-the-chunks-projec.patch`
 
 | Fichier | Hunks | Options btccore.yml |
 |---|---|---|
