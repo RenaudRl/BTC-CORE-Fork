@@ -21,6 +21,10 @@ dependencies {
     // codec checks run outside a server and need a real Gson to run against.
     compileOnly("com.google.code.gson:gson:2.14.0")
     testRuntimeOnly("com.google.code.gson:gson:2.14.0")
+    // WorldDifficultyCheck runs WorldData against the real property classes of the API (compileOnly above).
+    testImplementation(project(":api"))
+    // The API reads Guava (Preconditions), which Paper provides on a server; same version as aspaper-api.
+    testRuntimeOnly("com.google.guava:guava:33.6.0-jre")
     // NMS ServerLevel/ServerPlayer signatures reference DataFixerUpper (com.mojang.datafixers.util.Pair) ;
     // requis sur le classpath de compilation du plugin car compileOnly(project(":aspaper-server")) n'est pas transitif.
     compileOnly("com.mojang:datafixerupper:10.0.21")
@@ -144,7 +148,18 @@ tasks {
         jvmArgs("-ea")
     }
 
+    // Tenth: the difficulty of a game world (task 6.9). A world file without one used to run on the peaceful API default and
+    // lose every hostile mob; /swm add then wrote that peaceful over the real difficulty of the file.
+    val worldDifficultyCheck by registering(JavaExec::class) {
+        description = "Runs the dependency-free game world difficulty checks"
+        group = LifecycleBasePlugin.VERIFICATION_GROUP
+        classpath = sourceSets["test"].runtimeClasspath
+        mainClass.set("com.infernalsuite.asp.plugin.config.WorldDifficultyCheck")
+        jvmArgs("-ea")
+    }
+
     check {
+        dependsOn(worldDifficultyCheck)
         dependsOn(bedrockChannelCheck)
         dependsOn(sourceValuesCheck)
         dependsOn(sessionPlatformBinderCheck)

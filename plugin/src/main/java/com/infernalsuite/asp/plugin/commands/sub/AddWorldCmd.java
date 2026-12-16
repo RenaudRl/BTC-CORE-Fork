@@ -83,6 +83,9 @@ public class AddWorldCmd extends SlimeCommand {
                 worldData.setDataSource(loader.name());
                 worldData.setDefaultBiome(loadedWorld.getPropertyMap().getValue(SlimeProperties.DEFAULT_BIOME));
                 worldData.setEnvironment(loadedWorld.getPropertyMap().getValue(SlimeProperties.ENVIRONMENT));
+                // BTC-CORE (6.9): the difficulty of the file goes to worlds.yml, which overrides the file at every start. Without
+                // this, worlds.yml got the peaceful default and the world lost its hostile mobs at the next restart.
+                worldData.adoptDifficultyOf(loadedWorld.getPropertyMap());
 
                 ExecutorUtil.runSyncAndWait(plugin, () -> {
                     try {

@@ -18,8 +18,15 @@ public class WorldData {
     @Setting("spawn")
     private String spawn = "0.5, 255, 0.5";
 
+    /**
+     * What a game world gets when nobody states a difficulty. Not the API default of the property (peaceful, left as it is for the
+     * plugins that rely on it): peaceful removes every hostile mob at once, so a world created or added without a difficulty used to
+     * lose its monsters with nothing saying why. An administrator who wants peaceful states it, in worlds.yml or in the world file.
+     */
+    public static final String DEFAULT_DIFFICULTY = "normal";
+
     @Setting("difficulty")
-    private String difficulty = "peaceful";
+    private String difficulty = DEFAULT_DIFFICULTY;
 
     @Setting("allowMonsters")
     private boolean allowMonsters = true;
@@ -53,6 +60,24 @@ public class WorldData {
 
     @Setting("seaLevel")
     private int seaLevel = SEA_LEVEL.getDefaultValue();
+
+    /**
+     * Makes the difficulty of a world read from a file explicit, and returns it in lower case. A difficulty the file states is kept
+     * (peaceful included). A file that states none is given {@link #DEFAULT_DIFFICULTY} on {@code properties} itself, before the world
+     * is loaded: otherwise the world runs on the peaceful default of the API while worlds.yml would say something else, and the one
+     * written in worlds.yml overrides the one of the file at the next start.
+     */
+    public static String explicitDifficultyOf(SlimePropertyMap properties) {
+        if (!properties.getProperties().containsKey(DIFFICULTY.getKey())) {
+            properties.setValue(DIFFICULTY, DEFAULT_DIFFICULTY);
+        }
+        return properties.getValue(DIFFICULTY).toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** Takes the difficulty of a world file into this entry, see {@link #explicitDifficultyOf}. */
+    public void adoptDifficultyOf(SlimePropertyMap properties) {
+        this.difficulty = explicitDifficultyOf(properties);
+    }
 
     public SlimePropertyMap toPropertyMap() {
         try {

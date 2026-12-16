@@ -73,6 +73,9 @@ public class ImportWorldCmd extends com.infernalsuite.asp.plugin.commands.SlimeC
                     try {
                         long start = System.currentTimeMillis();
                         SlimeWorld world = asp.readVanillaWorld(worldDir, worldName, loader.slimeLoader());
+                        // BTC-CORE (6.9): the Anvil reader states no difficulty, so the world would be saved and loaded on the
+                        // peaceful API default. Made explicit before it is saved; the loop below copies it to worlds.yml.
+                        com.infernalsuite.asp.plugin.config.WorldData.explicitDifficultyOf(world.getPropertyMap());
                         asp.createWorld(loader.slimeLoader(), world); // BTC-CORE (AD-096): leased on a shared source
 
                         com.infernalsuite.asp.plugin.util.ExecutorUtil.runSyncAndWait(plugin, () -> {
