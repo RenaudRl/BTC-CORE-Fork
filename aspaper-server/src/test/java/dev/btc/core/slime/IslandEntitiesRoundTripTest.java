@@ -481,13 +481,147 @@ class IslandEntitiesRoundTripTest {
         assertEquals(List.of(stored), loaded.getEntities(island.slices), "the state the entity was stored with is kept");
     }
 
+    /**
+     * Putting the whole last saved copy back would give a player the items taken out since: empty the chest of a donkey,
+     * make its save fail, and the chest is full again. The mob is kept, with nothing that carries items; the old copy goes
+     * to the log, in full, for an admin to restore by hand.
+     */
+    @Test
+    void an_entity_with_an_inventory_is_restored_without_its_items_and_its_old_copy_is_logged() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+        Donkey donkey = scene.donkeyOnVillager();
+        donkey.setChest(true);
+        donkey.createInventory();
+        donkey.inventory.setItem(2, new ItemStack(Items.DIAMOND, 5));
+        island.promote();
+        AtomicBoolean broken = new AtomicBoolean();
+        breakable(island, donkey, broken);
+        island.writeAndReadBack("island"); // a first save that goes well: the old copy, with the diamonds
+        donkey.inventory.clearContent(); // the player empties the chest
+        long kept = EntitySaveFailures.keptCount();
+
+        broken.set(true);
+        List<Entity> reloaded;
+        try (LogCapture log = new LogCapture(NMSSlimeChunk.class)) {
+            Island reread = island.writeAndReadBack("island");
+            reloaded = reread.load(reread.level);
+            String report = log.errors().stream().filter(line -> line.contains(donkey.getUUID().toString())).findFirst().orElse(null);
+            assertNotNull(report, "the failure is logged in ERROR, with the UUID: " + log.errors());
+            assertTrue(report.contains("minecraft:diamond"), "the old copy, with its items, is in the log: " + report);
+        }
+
+        Entity back = reloaded.stream().filter(entity -> entity.getUUID().equals(donkey.getUUID())).findFirst().orElseThrow();
+        CompoundTag saved = nbt(back);
+        assertTrue(saved.getBooleanOr("ChestedHorse", false), "the donkey is still there, with its chest");
+        assertFalse(carriesAnItem(com.infernalsuite.asp.Converter.convertTag(saved)), "but not what the chest held: " + saved);
+        assertEquals(Either.left(scene.villager().getUUID()), ((Leashable) back).getLeashData().delayedLeashInfo, "the rest of the mob is as it was");
+        assertEquals(kept + 1, EntitySaveFailures.keptCount());
+    }
+
+    /** Every kind of mob or object that holds items, as it is saved in 26.3: none of what carries them survives a restoration. */
+    @Test
+    void nothing_that_carries_items_survives_the_restoration_of_a_saved_copy() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+        scene.villager().getInventory().addItem(new ItemStack(Items.EMERALD, 3));
+        Donkey donkey = scene.donkeyOnVillager();
+        donkey.setChest(true);
+        donkey.createInventory();
+        donkey.inventory.setItem(2, new ItemStack(Items.DIAMOND, 5));
+        net.minecraft.world.entity.vehicle.minecart.MinecartChest minecart = create(EntityTypes.CHEST_MINECART, island.level, 50.5, 64, -30.5);
+        minecart.setItem(0, new ItemStack(Items.GOLD_INGOT, 7));
+        net.minecraft.world.entity.Display.ItemDisplay display = create(EntityTypes.ITEM_DISPLAY, island.level, 51.5, 64, -30.5);
+        display.setItemStack(new ItemStack(Items.APPLE));
+        net.minecraft.world.entity.animal.allay.Allay allay = create(EntityTypes.ALLAY, island.level, 52.5, 64, -30.5);
+        allay.getInventory().addItem(new ItemStack(Items.AMETHYST_SHARD, 2));
+
+        // the horse carries a saddle and a rider that wears a sword, the frame an item, the armor stand its equipment
+        for (Entity entity : List.of(scene.horse(), scene.frame(), scene.stand(), scene.villager(), donkey, minecart, display, allay)) {
+            net.kyori.adventure.nbt.CompoundBinaryTag saved = com.infernalsuite.asp.Converter.convertTag(nbt(entity));
+            assertTrue(carriesAnItem(saved), "the control: " + entity.getType() + " carries an item as saved: " + saved);
+            net.kyori.adventure.nbt.CompoundBinaryTag restored = EntityRestore.withoutItems(saved);
+            assertFalse(carriesAnItem(restored), entity.getType() + " is restored with an item: " + restored);
+            assertEquals(saved.getString("id"), restored.getString("id"));
+            assertEquals(saved.get("Pos"), restored.get("Pos"), "its place is kept");
+        }
+    }
+
+    @Test
+    void an_item_lying_on_the_ground_that_cannot_be_saved_is_not_restored() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+        net.minecraft.world.entity.item.ItemEntity dropped = create(EntityTypes.ITEM, island.level, 50.5, 64, -30.5);
+        dropped.setItem(new ItemStack(Items.DIAMOND, 64));
+        island.slices.entities.add(dropped);
+        island.promote();
+        AtomicBoolean broken = new AtomicBoolean();
+        breakable(island, dropped, broken);
+        island.writeAndReadBack("island"); // saved once
+        broken.set(true);
+        long lost = EntitySaveFailures.lostCount();
+
+        Island reread = island.writeAndReadBack("island");
+
+        for (Entity entity : reread.load(reread.level)) {
+            assertFalse(entity.getUUID().equals(dropped.getUUID()), "a dropped item is never put back from an old copy: it may have been picked up since");
+        }
+        assertEquals(lost + 1, EntitySaveFailures.lostCount());
+    }
+
+    /** An item stack in NBT is a compound with an id and a count; no entity or block state is. */
+    private static boolean carriesAnItem(net.kyori.adventure.nbt.BinaryTag tag) {
+        if (tag instanceof net.kyori.adventure.nbt.CompoundBinaryTag compound) {
+            if (compound.get("id") instanceof net.kyori.adventure.nbt.StringBinaryTag && compound.get("count") != null) return true;
+            for (String key : compound.keySet()) {
+                if (key.equals("Offers")) continue; // what a villager sells is not something it holds: the trades are not an inventory
+                if (carriesAnItem(compound.get(key))) return true;
+            }
+        } else if (tag instanceof net.kyori.adventure.nbt.ListBinaryTag list) {
+            for (net.kyori.adventure.nbt.BinaryTag element : list) {
+                if (carriesAnItem(element)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** The lines the logger of {@code owner} wrote at ERROR while this was open. */
+    private static final class LogCapture implements AutoCloseable {
+        private final org.apache.logging.log4j.core.Logger logger;
+        private final List<String> errors = new java.util.concurrent.CopyOnWriteArrayList<>();
+        private final org.apache.logging.log4j.core.appender.AbstractAppender appender;
+
+        LogCapture(Class<?> owner) {
+            this.logger = (org.apache.logging.log4j.core.Logger) org.apache.logging.log4j.LogManager.getLogger(owner.getName());
+            this.appender = new org.apache.logging.log4j.core.appender.AbstractAppender("capture-" + owner.getSimpleName(), null, null, true,
+                org.apache.logging.log4j.core.config.Property.EMPTY_ARRAY) {
+                @Override
+                public void append(org.apache.logging.log4j.core.LogEvent event) {
+                    if (event.getLevel() == org.apache.logging.log4j.Level.ERROR) errors.add(event.getMessage().getFormattedMessage());
+                }
+            };
+            this.appender.start();
+            this.logger.addAppender(this.appender);
+        }
+
+        List<String> errors() {
+            return errors;
+        }
+
+        @Override
+        public void close() {
+            this.logger.removeAppender(this.appender);
+            this.appender.stop();
+        }
+    }
+
     /** The real entity of the scene, replaced in the chunk by a copy that throws from its save once {@code broken} is set. */
-    private static Pig breakable(Island island, Pig pig, AtomicBoolean broken) {
+    private static <T extends Entity> T breakable(Island island, T pig, AtomicBoolean broken) {
         return breakable(island, pig, broken, true);
     }
 
-    private static Pig breakable(Island island, Pig pig, AtomicBoolean broken, boolean replace) {
-        Pig spied = org.mockito.Mockito.spy(pig);
+    private static <T extends Entity> T breakable(Island island, T pig, AtomicBoolean broken, boolean replace) {
+        T spied = org.mockito.Mockito.spy(pig);
         org.mockito.Mockito.doAnswer(call -> {
             if (broken.get()) throw new IllegalStateException("a component that cannot be encoded");
             return call.callRealMethod();
@@ -982,6 +1116,7 @@ class IslandEntitiesRoundTripTest {
         when(level.environmentAttributes()).thenReturn(attributes);
         CraftWorld world = mock(CraftWorld.class);
         when(world.getUID()).thenReturn(UUID.nameUUIDFromBytes(name.getBytes()));
+        when(world.getName()).thenReturn(name);
         when(level.getWorld()).thenReturn(world);
         when(level.paperConfig()).thenReturn(configPart(WorldConfiguration.class));
         ServerChunkCache source = mock(ServerChunkCache.class);

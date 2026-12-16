@@ -7,6 +7,7 @@ import com.infernalsuite.asp.api.utils.NibbleArray;
 import com.infernalsuite.asp.api.world.SlimeChunk;
 import com.infernalsuite.asp.api.world.SlimeChunkSection;
 import com.infernalsuite.asp.util.NmsUtil;
+import dev.btc.core.slime.EntityRestore;
 import dev.btc.core.slime.EntitySaveFailures;
 import com.mojang.serialization.Codec;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.ChunkEntitySlices;
@@ -209,16 +210,37 @@ public class NMSSlimeChunk implements SlimeChunk {
      */
     private void keepLastKnown(Entity entity, Exception failure, List<CompoundBinaryTag> entities) {
         CompoundBinaryTag known = this.lastSaved.get(entity.getUUID());
-        if (known != null) {
-            entities.add(known);
+        if (known != null && EntityRestore.restorable(known)) {
+            // Not as it was: what carries items is left out, or a player who emptied a chest and made the save fail would
+            // get its content back. The whole old copy is in the log, for an admin to restore by hand.
+            entities.add(EntityRestore.withoutItems(known));
             EntitySaveFailures.kept();
-            LOGGER.warn("Entity {} {} at {} of chunk {} could not be saved: it is written with the state it was last saved with.",
-                    entity.getType(), entity.getUUID(), entity.position(), this.chunk.getPos(), failure);
+            LOGGER.error("Entity {} {} at {} in world {} (chunk {}) could not be saved: it is written with the state it was last saved "
+                    + "with, WITHOUT its items, equipment and inventory. Its last saved copy, to restore by hand if it held something: {}",
+                    entity.getType(), entity.getUUID(), entity.position(), this.worldName(), this.chunk.getPos(), snbt(known), failure);
             return;
         }
         EntitySaveFailures.lost();
-        LOGGER.warn("Entity {} {} at {} of chunk {} could not be saved and was never saved before: it is not in the chunk that is "
-                + "written.", entity.getType(), entity.getUUID(), entity.position(), this.chunk.getPos(), failure);
+        LOGGER.warn("Entity {} {} at {} in world {} (chunk {}) could not be saved and has no earlier state it may be written with: it is not "
+                + "in the chunk that is written.", entity.getType(), entity.getUUID(), entity.position(), this.worldName(),
+                this.chunk.getPos(), failure);
+    }
+
+    /** Only for the log of a failure: it must not raise another one. */
+    private String worldName() {
+        try {
+            return this.chunk.getLevel().getWorld().getName();
+        } catch (RuntimeException unknown) {
+            return "?";
+        }
+    }
+
+    private static String snbt(CompoundBinaryTag tag) {
+        try {
+            return net.kyori.adventure.nbt.TagStringIO.tagStringIO().asString(tag);
+        } catch (java.io.IOException unwritable) {
+            return String.valueOf(tag);
+        }
     }
 
     /** BTC-CORE (6.3): the UUID of an entity, of the state it was stored with, when that state has one. */
