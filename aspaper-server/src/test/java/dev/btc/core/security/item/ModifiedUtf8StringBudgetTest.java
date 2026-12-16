@@ -21,7 +21,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomModelData;
 import org.bukkit.support.RegistryHelper;
-import org.bukkit.support.environment.AllFeatures;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -31,8 +30,12 @@ import org.junit.jupiter.api.Test;
  * modified UTF-8, which {@code DataOutput#writeUTF} refuses: the save of a Slime world failed, a block update kicked its
  * viewers. A string over 65 535 bytes of modified UTF-8 is now over the budget, so the component is removed.
  */
-@AllFeatures
 class ModifiedUtf8StringBudgetTest {
+
+    @org.junit.jupiter.api.BeforeAll
+    static void registries() {
+        ClientWire.setUpRegistriesAndItemSanitizer();
+    }
 
     private static final String EMOJI = "😀"; // U+1F600, two chars, 4 bytes of UTF-8, 6 of modified UTF-8
     private static final String OVERLONG = EMOJI.repeat(16_382);

@@ -638,7 +638,13 @@ security:
     # weigh what the items inside weigh: they have their own limits, and are not added to the total of the item.
     max-nodes-per-carrier: 262144
     max-string-chars-per-carrier: 4194304
-    untrusted-max-carrier-bytes: 1048576
+    untrusted-max-carrier-bytes: 262144   # Bytes a client may send for all the carriers of one item together (was 1048576,
+                                          # unreachable now that the item itself is bounded below).
+    # Bytes a client may send for all the components of one item together, carriers included. A component that would
+    # go over it is left out and the slot sent back to the client. A few items of about 1 MiB each, worn, made the
+    # equipment packet every viewer gets larger than a network frame, and every viewer was kicked. A rich shulker box
+    # (27 swords with 40 lines of lore) weighs about 70 KiB. Raise it if creative players copy heavier boxes.
+    untrusted-max-item-bytes: 262144
 
   # Instant health and instant damage effects that an item carries as custom effects (a splash potion, a tipped arrow,
   # an area effect cloud made from a potion), wherever the item is read from storage or sent from the creative inventory.

@@ -17,14 +17,21 @@ import org.jspecify.annotations.Nullable;
 public final class ItemComponentLimits {
 
     /** The numbers a server starts with, and the defaults of the keys. */
-    public static final ItemComponentLimits DEFAULTS = new ItemComponentLimits(32, 16_384L, 65_536L, 262_144L, 65_536, 262_144, 262_144L, 4_194_304L, 1_048_576);
+    public static final ItemComponentLimits DEFAULTS = new ItemComponentLimits(32, 16_384L, 65_536L, 262_144L, 65_536, 262_144, 262_144L, 4_194_304L, 262_144);
+
+    /**
+     * {@code security.item-components.untrusted-max-item-bytes}: the bytes a client may send for all the components of one item
+     * together (7.12). Without it an item weighed up to about 1 MiB of incompressible bytes, each component under its own limit,
+     * and a few of them worn made the equipment packet of every viewer larger than a frame.
+     */
+    public static final int DEFAULT_UNTRUSTED_MAX_ITEM_BYTES = 262_144;
 
     /**
      * Nothing is bounded but what Paper already bounds (the depth of an NBT tag); {@code enabled: false}. Not measured
      * at all when an item is written, stored or sent; what a client sends is still measured, see {@link #enabled()}.
      */
     public static final ItemComponentLimits UNBOUNDED = new ItemComponentLimits(Tag.MAX_DEPTH, Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE,
-        Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE, false, false);
+        Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE, false, false);
 
     private static volatile ItemComponentLimits current = DEFAULTS;
 
@@ -40,6 +47,7 @@ public final class ItemComponentLimits {
     private final long maxNodesPerCarrier;
     private final long maxStringCharsPerCarrier;
     private final int untrustedMaxCarrierBytes;
+    private final int untrustedMaxItemBytes;
     private final CountingOps countingOps;
     private final CountingOps carrierCountingOps;
     private final boolean enabled;
@@ -53,6 +61,13 @@ public final class ItemComponentLimits {
 
     public ItemComponentLimits(int maxDepth, long maxNodesPerComponent, long maxNodesPerItem, long maxStringChars, int untrustedMaxBytes, int untrustedMaxBookBytes,
         long maxNodesPerCarrier, long maxStringCharsPerCarrier, int untrustedMaxCarrierBytes, boolean enabled, boolean measureOnNetworkEncode) {
+        this(maxDepth, maxNodesPerComponent, maxNodesPerItem, maxStringChars, untrustedMaxBytes, untrustedMaxBookBytes, maxNodesPerCarrier, maxStringCharsPerCarrier,
+            untrustedMaxCarrierBytes, DEFAULT_UNTRUSTED_MAX_ITEM_BYTES, enabled, measureOnNetworkEncode);
+    }
+
+    public ItemComponentLimits(int maxDepth, long maxNodesPerComponent, long maxNodesPerItem, long maxStringChars, int untrustedMaxBytes, int untrustedMaxBookBytes,
+        long maxNodesPerCarrier, long maxStringCharsPerCarrier, int untrustedMaxCarrierBytes, int untrustedMaxItemBytes, boolean enabled, boolean measureOnNetworkEncode) {
+        this.untrustedMaxItemBytes = untrustedMaxItemBytes;
         this.enabled = enabled;
         this.measureOnNetworkEncode = measureOnNetworkEncode;
         this.maxDepth = maxDepth;
@@ -148,6 +163,11 @@ public final class ItemComponentLimits {
     /** Bytes a client may send for one carrier component. */
     public int untrustedMaxCarrierBytes() {
         return this.untrustedMaxCarrierBytes;
+    }
+
+    /** Bytes a client may send for all the components of one item together, carriers included. */
+    public int untrustedMaxItemBytes() {
+        return this.untrustedMaxItemBytes;
     }
 
     /**

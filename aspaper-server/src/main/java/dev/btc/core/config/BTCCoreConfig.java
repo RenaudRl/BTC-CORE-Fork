@@ -425,7 +425,8 @@ public final class BTCCoreConfig {
     public static int itemComponentsUntrustedMaxBookBytes = 262_144;
     public static int itemComponentsMaxNodesPerCarrier = 262_144;
     public static int itemComponentsMaxStringCharsPerCarrier = 4_194_304;
-    public static int itemComponentsUntrustedMaxCarrierBytes = 1_048_576;
+    public static int itemComponentsUntrustedMaxCarrierBytes = 262_144;
+    public static int itemComponentsUntrustedMaxItemBytes = 262_144; // 7.12
 
     // Minecarts and vehicle collisions (Scissors-ASP b3d0a42ada, ed6f5763df): both off, nothing changes until an admin turns them on.
     public static boolean minecartLimitPerChunk = false;
@@ -1190,12 +1191,13 @@ public final class BTCCoreConfig {
         itemComponentsUntrustedMaxBookBytes = positive(getInt("security.item-components.untrusted-max-book-bytes", 262_144), 262_144);
         itemComponentsMaxNodesPerCarrier = positive(getInt("security.item-components.max-nodes-per-carrier", 262_144), 262_144);
         itemComponentsMaxStringCharsPerCarrier = positive(getInt("security.item-components.max-string-chars-per-carrier", 4_194_304), 4_194_304);
-        itemComponentsUntrustedMaxCarrierBytes = positive(getInt("security.item-components.untrusted-max-carrier-bytes", 1_048_576), 1_048_576);
+        itemComponentsUntrustedMaxCarrierBytes = positive(getInt("security.item-components.untrusted-max-carrier-bytes", 262_144), 262_144);
+        itemComponentsUntrustedMaxItemBytes = positive(getInt("security.item-components.untrusted-max-item-bytes", 262_144), 262_144);
         itemComponentsMeasureOnNetworkEncode = getBoolean("security.item-components.measure-on-network-encode", true);
         dev.btc.core.security.item.ItemComponentLimits.configure(itemComponentsEnabled
             ? new dev.btc.core.security.item.ItemComponentLimits(itemComponentsMaxDepth, itemComponentsMaxNodesPerComponent, itemComponentsMaxNodesPerItem,
                 itemComponentsMaxStringChars, itemComponentsUntrustedMaxBytes, itemComponentsUntrustedMaxBookBytes,
-                itemComponentsMaxNodesPerCarrier, itemComponentsMaxStringCharsPerCarrier, itemComponentsUntrustedMaxCarrierBytes,
+                itemComponentsMaxNodesPerCarrier, itemComponentsMaxStringCharsPerCarrier, itemComponentsUntrustedMaxCarrierBytes, itemComponentsUntrustedMaxItemBytes,
                 true, itemComponentsMeasureOnNetworkEncode)
             : dev.btc.core.security.item.ItemComponentLimits.UNBOUNDED);
 

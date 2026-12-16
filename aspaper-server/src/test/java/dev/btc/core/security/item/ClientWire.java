@@ -19,6 +19,30 @@ final class ClientWire {
     private ClientWire() {
     }
 
+    /** Paper's item obfuscation, which every item written to the wire goes through, reads the registries of the server once. */
+    private static boolean sanitizerReady;
+
+    /** For a test class without the feature environment (which loads Paper's configuration before the registries are there). */
+    static void setUpRegistriesAndItemSanitizer() {
+        RegistryHelper.setup(net.minecraft.world.flag.FeatureFlags.REGISTRY.allFlags());
+        initializeItemSanitizer();
+    }
+
+    private static synchronized void initializeItemSanitizer() {
+        if (sanitizerReady) {
+            return;
+        }
+        sanitizerReady = true;
+        final net.minecraft.server.MinecraftServer server = org.mockito.Mockito.mock(net.minecraft.server.MinecraftServer.class);
+        org.mockito.Mockito.when(server.registryAccess()).thenReturn(RegistryHelper.registryAccess().freeze());
+        try (var access = org.mockito.Mockito.mockStatic(net.minecraft.server.MinecraftServer.class)) {
+            access.when(net.minecraft.server.MinecraftServer::getServer).thenReturn(server);
+            Class.forName("io.papermc.paper.util.sanitizer.ItemComponentSanitizer");
+        } catch (final ClassNotFoundException missing) {
+            throw new IllegalStateException(missing);
+        }
+    }
+
     /** Reads the components {@code sent} sets as the server reads a creative slot packet. */
     static ItemStack receivedInCreative(final ItemStack sent) {
         final List<TypedDataComponent<?>> components = new java.util.ArrayList<>();
@@ -49,6 +73,7 @@ final class ClientWire {
     }
 
     private static <T> void writeDelimited(final RegistryFriendlyByteBuf output, final TypedDataComponent<T> component) {
+        initializeItemSanitizer();
         final DataComponentType<T> type = component.type();
         DataComponentType.STREAM_CODEC.encode(output, type);
         final RegistryFriendlyByteBuf value = new RegistryFriendlyByteBuf(Unpooled.buffer(), output);

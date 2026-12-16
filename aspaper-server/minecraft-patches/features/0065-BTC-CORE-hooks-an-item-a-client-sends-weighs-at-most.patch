@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 11:59:28 +0100
+Subject: [PATCH] BTC-CORE hooks: an item a client sends weighs at most
+ untrusted-max-item-bytes, and an equipment packet too large for a frame is
+ sent slot by slot (7.12)
+
+
+diff --git a/net/minecraft/core/component/DataComponentPatch.java b/net/minecraft/core/component/DataComponentPatch.java
+index 3372b513226554226c4701d070965f068390b872..8a4f9943a2cb581327f1d224622ce44bfcc38cd2 100644
+--- a/net/minecraft/core/component/DataComponentPatch.java
++++ b/net/minecraft/core/component/DataComponentPatch.java
+@@ -115,6 +115,7 @@ public final class DataComponentPatch {
+                 Set<DataComponentType<?>> seenTypes = Sets.newIdentityHashSet();
+                 boolean sanitizedDuringDecode = false;
+                 long carrierBytes = 0L; // BTCCore - bytes of the carriers kept so far in this item
++                long itemBytes = 0L; // BTCCore - 7.12: bytes of all the components kept so far in this item
+ 
+                 for (int i = 0; i < positiveCount; i++) {
+                     DataComponentType<?> type = DataComponentType.STREAM_CODEC.decode(input);
+@@ -133,6 +134,16 @@ public final class DataComponentPatch {
+                             sanitizedDuringDecode = true;
+                             continue;
+                         }
++                        // BTCCore start - 7.12: all the components of one item together weigh at most untrusted-max-item-bytes; a few items of
++                        // about 1 MiB each, every component under its own limit, made the equipment packet of every viewer larger than a frame
++                        int itemLimit = dev.btc.core.security.item.ItemComponentLimits.current().untrustedMaxItemBytes();
++                        if (itemBytes + size > itemLimit) {
++                            input.skipBytes(size);
++                            warnOversized(type, "untrusted network decode", "the components of the item together are over " + itemLimit + " bytes (this one: " + size + " bytes, " + itemBytes + " already kept)");
++                            sanitizedDuringDecode = true;
++                            continue;
++                        }
++                        // BTCCore end - 7.12
+                         if (dev.btc.core.security.item.ItemComponentLimits.isCarrier(type)) {
+                             // BTCCore - the carriers of one item share one byte budget: several of them, each under the limit, do not add up to more
+                             long carrierLimit = dev.btc.core.security.item.ItemComponentLimits.current().untrustedMaxCarrierBytes();
+@@ -144,6 +155,7 @@ public final class DataComponentPatch {
+                             }
+                             carrierBytes += size;
+                         }
++                        itemBytes += size; // BTCCore - 7.12: what is kept
+ 
+                         int index = input.readerIndex();
+                         RegistryFriendlyByteBuf componentInput = new RegistryFriendlyByteBuf(input.slice(index, size), input);
+diff --git a/net/minecraft/network/protocol/game/ClientboundSetEquipmentPacket.java b/net/minecraft/network/protocol/game/ClientboundSetEquipmentPacket.java
+index 05baba9103362ce3bd840867695a76c323785180..4951824be2e730176976ae1c2b21927d7bb3834f 100644
+--- a/net/minecraft/network/protocol/game/ClientboundSetEquipmentPacket.java
++++ b/net/minecraft/network/protocol/game/ClientboundSetEquipmentPacket.java
+@@ -59,6 +59,29 @@ public class ClientboundSetEquipmentPacket implements Packet<ClientGamePacketLis
+         } // Paper - data sanitization
+     }
+ 
++    // BTCCore start - 7.12: like the container content, a packet too large for a frame is sent again slot by slot, so every viewer is
++    // not kicked by what an entity wears; one slot still too large is shown as the plain item (its count, none of its components)
++    @Override
++    public boolean hasLargePacketFallback() {
++        return true;
++    }
++
++    @Override
++    public boolean packetTooLarge(final net.minecraft.network.Connection manager) {
++        if (this.slots.size() == 1) {
++            final Pair<EquipmentSlot, ItemStack> only = this.slots.getFirst();
++            final ItemStack held = only.getSecond();
++            final ItemStack plain = held.isEmpty() ? ItemStack.EMPTY : new ItemStack(held.getItem(), held.getCount());
++            manager.send(new ClientboundSetEquipmentPacket(this.entity, List.of(Pair.of(only.getFirst(), plain)), this.sanitize));
++            return true;
++        }
++        for (final Pair<EquipmentSlot, ItemStack> slot : this.slots) {
++            manager.send(new ClientboundSetEquipmentPacket(this.entity, List.of(slot), this.sanitize));
++        }
++        return true;
++    }
++    // BTCCore end - 7.12
++
+     @Override
+     public PacketType<ClientboundSetEquipmentPacket> type() {
+         return GamePacketTypes.CLIENTBOUND_SET_EQUIPMENT;
