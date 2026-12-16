@@ -426,6 +426,13 @@ public final class BTCCoreConfig {
     public static int itemComponentsMaxStringCharsPerCarrier = 4_194_304;
     public static int itemComponentsUntrustedMaxCarrierBytes = 1_048_576;
 
+    // Minecarts and vehicle collisions (Scissors-ASP b3d0a42ada, ed6f5763df): both off, nothing changes until an admin turns them on.
+    public static boolean minecartLimitPerChunk = false;
+    public static int minecartMaxPerChunk = 100;
+    public static boolean vehicleCollisionBound = false;
+    public static int vehicleCollisionMaxCandidates = 16;
+    public static int vehicleCollisionMaxScanSteps = 256;
+
     // Instant potions (Scissors-ASP 8394233615): the highest amplifier an instant health or damage effect of an item keeps.
     // 4 is above what the content of BTC uses; 255 is the end of the scale of the game: no cap.
     public static final int INSTANT_POTION_AMPLIFIER_NO_CAP = 255;
@@ -1189,7 +1196,13 @@ public final class BTCCoreConfig {
                 itemComponentsMaxNodesPerCarrier, itemComponentsMaxStringCharsPerCarrier, itemComponentsUntrustedMaxCarrierBytes)
             : dev.btc.core.security.item.ItemComponentLimits.UNBOUNDED);
 
-        instantPotionMaxAmplifier = Math.max(0, Math.min(getInt("security.instant-potions.max-amplifier", 4), INSTANT_POTION_AMPLIFIER_NO_CAP));
+        minecartLimitPerChunk = getBoolean("performance.minecarts.limit-per-chunk.enabled", false);
+        minecartMaxPerChunk = positive(getInt("performance.minecarts.limit-per-chunk.max", 100), 100);
+        vehicleCollisionBound = getBoolean("performance.vehicle-collisions.bound-work.enabled", false);
+        vehicleCollisionMaxCandidates = positive(getInt("performance.vehicle-collisions.bound-work.max-candidates", 16), 16);
+        vehicleCollisionMaxScanSteps = positive(getInt("performance.vehicle-collisions.bound-work.max-scan-steps", 256), 256);
+
+        instantPotionMaxAmplifier =Math.max(0, Math.min(getInt("security.instant-potions.max-amplifier", 4), INSTANT_POTION_AMPLIFIER_NO_CAP));
 
         commandNestingLimited = getBoolean("security.command-nesting.enabled", false);
         commandNestingMaxDepth = Math.min(positive(getInt("security.command-nesting.max-depth", 64), 64), dev.btc.core.security.exploit.CommandNesting.PAPER_MAX_DEPTH);

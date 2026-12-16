@@ -1,0 +1,464 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 10:07:30 +0100
+Subject: [PATCH] BTC-CORE hooks: a chunk can refuse new minecarts and the
+ collision work of vehicles can be bounded (7.6)
+
+Ported from ScissorsMC/Scissors-ASP b3d0a42ada and ed6f5763df (Telesphoreo, GPL-3.0), patch 0007, with the numbers behind two keys. EntityLookup.addEntity refuses a new minecart (not from disk, not a dimension transfer) when ChunkEntitySlices already counts performance.minecarts.limit-per-chunk.max of them; nothing that exists is removed, the warning is limited to one per five minutes. VehicleEntity.getCollisionEntities and getHardCollisionEntities bound the raw candidates (max-candidates, never above Paper's maxEntityCollisions) and the chunk, section and entity visits (max-scan-steps) per phase and per tick through EntityLookup.getVehicleCollisionEntities; movement (CollisionUtil.getEntityHardCollisions, EntityGetter.getEntityCollisions) and push/pickup (AbstractMinecart, AbstractBoat, NewMinecartBehavior, OldMinecartBehavior) use them. Both are off by default: with the keys off the original code paths are taken.
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
+index 6e43fa866f5d852ae37a7b901bd4e76ca27bd4f9..b25b39724311fd2d1a7974915358598fa9d65cdf 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
+@@ -52,6 +52,11 @@ public final class ChunkEntitySlices {
+     private final Reference2ObjectOpenHashMap<Class<? extends Entity>, EntityCollectionBySection> entitiesByClass;
+     private final Reference2ObjectOpenHashMap<EntityType<?>, EntityCollectionBySection> entitiesByType;
+     public final EntityList entities = new EntityList();
++    private int minecartCount; // BTCCore - Scissors-ASP b3d0a42ada: counted while entities are added and removed, never by a scan
++
++    public int getMinecartCount() {
++        return this.minecartCount;
++    }
+ 
+     public FullChunkStatus status;
+     public final ChunkData chunkData;
+@@ -260,6 +265,9 @@ public final class ChunkEntitySlices {
+         if (!this.entities.add(entity)) {
+             return false;
+         }
++        if (entity instanceof net.minecraft.world.entity.vehicle.minecart.AbstractMinecart) { // BTCCore - Scissors-ASP b3d0a42ada: every type of minecart and every vertical section count together
++            ++this.minecartCount;
++        }
+         ((ChunkSystemEntity)entity).moonrise$setChunkStatus(this.status);
+         ((ChunkSystemEntity)entity).moonrise$setChunkData(this.chunkData);
+         final int sectionIndex = chunkSection - this.minSection;
+@@ -294,6 +302,9 @@ public final class ChunkEntitySlices {
+         if (!this.entities.remove(entity)) {
+             return false;
+         }
++        if (entity instanceof net.minecraft.world.entity.vehicle.minecart.AbstractMinecart) { // BTCCore - Scissors-ASP b3d0a42ada: released on unload and on a change of section or of dimension too
++            --this.minecartCount;
++        }
+         ((ChunkSystemEntity)entity).moonrise$setChunkStatus(null);
+         ((ChunkSystemEntity)entity).moonrise$setChunkData(null);
+         final int sectionIndex = chunkSection - this.minSection;
+@@ -327,6 +338,14 @@ public final class ChunkEntitySlices {
+         this.allEntities.getEntities(except, box, into, predicate);
+     }
+ 
++    // BTCCore - Scissors-ASP b3d0a42ada: one scan budget shared by all the chunks and sections of a vehicle query
++    public boolean getVehicleCollisionEntities(
++        final Entity except, final AABB box, final List<Entity> into, final int maxCount, final boolean hardOnly,
++        final net.minecraft.world.entity.vehicle.VehicleEntity.CollisionBudget budget
++    ) {
++        return (hardOnly ? this.hardCollidingEntities : this.allEntities).getVehicleCollisionEntities(except, box, into, maxCount, budget);
++    }
++
+ 
+     public boolean getEntities(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate,
+                                final int maxCount) {
+@@ -556,6 +575,46 @@ public final class ChunkEntitySlices {
+             }
+         }
+ 
++        // BTCCore start - Scissors-ASP b3d0a42ada: the entities that do not touch the box cost work too, stop before the rest of a dense section
++        public boolean getVehicleCollisionEntities(
++            final Entity except, final AABB box, final List<Entity> into, final int maxCount,
++            final net.minecraft.world.entity.vehicle.VehicleEntity.CollisionBudget budget
++        ) {
++            if (this.count == 0) {
++                return false;
++            }
++            final int minSection = this.slices.minSection;
++            final int maxSection = this.slices.maxSection;
++            final int min = Mth.clamp(Mth.floor(box.minY - 4.0) >> 4, minSection, maxSection);
++            final int max = Mth.clamp(Mth.floor(box.maxY) >> 4, minSection, maxSection);
++
++            for (int section = min; section <= max; ++section) {
++                if (!budget.tryScan()) {
++                    return true;
++                }
++                final BasicEntityList<Entity> list = this.entitiesBySection[section - minSection];
++                if (list == null) {
++                    continue;
++                }
++                final Entity[] storage = list.storage;
++                for (int i = 0, len = Math.min(storage.length, list.size()); i < len; ++i) {
++                    if (!budget.tryScan()) {
++                        return true;
++                    }
++                    final Entity entity = storage[i];
++                    if (entity == null || entity == except || !entity.getBoundingBox().intersects(box)) {
++                        continue;
++                    }
++                    into.add(entity);
++                    if (into.size() >= maxCount) {
++                        return true;
++                    }
++                }
++            }
++            return false;
++        }
++        // BTCCore end
++
+         public boolean getEntitiesLimited(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate,
+                                           final int maxCount) {
+             if (this.count == 0) {
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+index 99b5026d8dfa9668caf15e9ae27619d9d433b441..5d48db046bd95eecbf99298048c813f4471f0961 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+@@ -37,6 +37,7 @@ import java.util.function.Predicate;
+ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+ 
+     private static final Logger LOGGER = LoggerFactory.getLogger(EntityLookup.class);
++    private static final java.util.concurrent.atomic.AtomicLong NEXT_MINECART_LIMIT_WARNING = new java.util.concurrent.atomic.AtomicLong(); // BTCCore - Scissors-ASP b3d0a42ada
+ 
+     protected static final int REGION_SHIFT = 5;
+     protected static final int REGION_MASK = (1 << REGION_SHIFT) - 1;
+@@ -426,6 +427,21 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+             return false;
+         }
+ 
++        // BTCCore start - Scissors-ASP b3d0a42ada: a new minecart (a spawn, world generation) is refused in a chunk that holds the maximum already; the existing ones, the ones loaded from disk and the ones that travel are left alone
++        if (!fromDisk && event && entity instanceof net.minecraft.world.entity.vehicle.minecart.AbstractMinecart && !this.world.isClientSide()
++            && dev.btc.core.performance.VehicleLimits.minecartSpawnRefused(this.getOrCreateChunk(sectionX, sectionZ).getMinecartCount())) {
++            final long now = net.minecraft.util.Util.getMillis();
++            final long nextWarning = NEXT_MINECART_LIMIT_WARNING.get();
++            if (now >= nextWarning && NEXT_MINECART_LIMIT_WARNING.compareAndSet(nextWarning, now + 300_000L)) {
++                LOGGER.warn(
++                    "Cancelled minecart spawn at {} in {}: chunk {},{} already has at least {} minecarts. No existing minecart was removed. Suppressing further minecart spawn warnings for 5 minutes",
++                    entity.blockPosition().toShortString(), this.world.dimension().identifier(), sectionX, sectionZ, dev.btc.core.performance.VehicleLimits.maxMinecartsPerChunk()
++                );
++            }
++            return false;
++        }
++        // BTCCore end
++
+         Entity currentlyMapped = this.entityById.putIfAbsent(entity.getId(), entity);
+         if (currentlyMapped != null) {
+             LOGGER.warn("Entity id already exists: " + entity.getId() + ", mapped to " + currentlyMapped + ", can't add " + entity);
+@@ -728,6 +744,32 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+ 
+     //////// Limited ////////
+ 
++    // BTCCore start - Scissors-ASP b3d0a42ada: bound a vehicle scan before the intersection tests, not only after collecting the matches
++    public boolean getVehicleCollisionEntities(
++        final Entity except, final AABB box, final List<Entity> into, final int maxCount, final boolean hardOnly,
++        final net.minecraft.world.entity.vehicle.VehicleEntity.CollisionBudget budget
++    ) {
++        final int minChunkX = (Mth.floor(box.minX) - 2) >> 4;
++        final int minChunkZ = (Mth.floor(box.minZ) - 2) >> 4;
++        final int maxChunkX = (Mth.floor(box.maxX) + 2) >> 4;
++        final int maxChunkZ = (Mth.floor(box.maxZ) + 2) >> 4;
++
++        for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; ++chunkZ) {
++            for (int chunkX = minChunkX; chunkX <= maxChunkX; ++chunkX) {
++                if (!budget.tryScan()) {
++                    return true;
++                }
++                final ChunkEntitySlices chunk = this.getChunk(chunkX, chunkZ);
++                if (chunk != null && chunk.status.isOrAfter(FullChunkStatus.FULL)
++                    && chunk.getVehicleCollisionEntities(except, box, into, maxCount, hardOnly, budget)) {
++                    return true;
++                }
++            }
++        }
++        return false;
++    }
++    // BTCCore end
++
+     public void getEntities(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate,
+                             final int maxCount) {
+         final int minChunkX = (Mth.floor(box.minX) - 2) >> 4;
+diff --git a/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java b/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
+index 11d4f2d5caba52b492b8e130faa4701f3980b0f1..8bf7afae2ab0f750698968a49d3555d9c3b6df7e 100644
+--- a/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
++++ b/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
+@@ -2088,7 +2088,9 @@ public final class CollisionUtil {
+         // specifically with boat collisions.
+         aabb = aabb.inflate(-COLLISION_EPSILON, -COLLISION_EPSILON, -COLLISION_EPSILON);
+         final List<Entity> entities;
+-        if (entity != null && ((ChunkSystemEntity)entity).moonrise$isHardColliding()) {
++        if (entity instanceof net.minecraft.world.entity.vehicle.VehicleEntity vehicle && dev.btc.core.performance.VehicleLimits.collisionsBounded()) {
++            entities = vehicle.getHardCollisionEntities(aabb, predicate); // BTCCore - Scissors-ASP b3d0a42ada: bound movement before predicates, events and shape collection
++        } else if (entity != null && ((ChunkSystemEntity)entity).moonrise$isHardColliding()) {
+             entities = world.getEntities(entity, aabb, predicate);
+         } else {
+             entities = ((ChunkSystemEntityGetter)world).moonrise$getHardCollidingEntities(entity, aabb, predicate);
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index e781be8a0b65398269aae00ed1115d091e38c0f3..2e12c1e53f5539910004344e249ad5d2359b70b5 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -1758,7 +1758,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             }
+             // CraftBukkit end
+ 
+-            return this.moonrise$getEntityLookup().addNewEntity(entity); // Paper - rewrite chunk system
++            return this.moonrise$getEntityLookup().addNewEntity(entity, spawnReason != null); // Paper - rewrite chunk system // BTCCore - Scissors-ASP b3d0a42ada: a journey between worlds (no reason) is not a new spawn
+         }
+     }
+ 
+diff --git a/net/minecraft/world/entity/vehicle/VehicleEntity.java b/net/minecraft/world/entity/vehicle/VehicleEntity.java
+index 96b0fa2ebab15a939a5162d23b3ad9b92365d818..9ee8ab54575728d32779e9050ed269ffb28b7d8d 100644
+--- a/net/minecraft/world/entity/vehicle/VehicleEntity.java
++++ b/net/minecraft/world/entity/vehicle/VehicleEntity.java
+@@ -1,10 +1,17 @@
+ package net.minecraft.world.entity.vehicle;
+ 
++import com.mojang.logging.LogUtils;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.atomic.AtomicLong;
++import java.util.function.Predicate;
+ import net.minecraft.core.component.DataComponents;
+ import net.minecraft.network.syncher.EntityDataAccessor;
+ import net.minecraft.network.syncher.EntityDataSerializers;
+ import net.minecraft.network.syncher.SynchedEntityData;
+ import net.minecraft.server.level.ServerLevel;
++import net.minecraft.util.Util;
+ import net.minecraft.world.damagesource.DamageSource;
+ import net.minecraft.world.entity.Entity;
+ import net.minecraft.world.entity.EntityType;
+@@ -16,8 +23,18 @@ import net.minecraft.world.level.Explosion;
+ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.gameevent.GameEvent;
+ import net.minecraft.world.level.gamerules.GameRules;
++import net.minecraft.world.phys.AABB;
++import org.jspecify.annotations.Nullable;
++import org.slf4j.Logger;
+ 
+ public abstract class VehicleEntity extends Entity {
++    // BTCCore start - Scissors-ASP b3d0a42ada, ed6f5763df: crowded vehicles can remain over the limit, so repeat warnings are infrequent across all vehicles
++    private static final Logger LOGGER = LogUtils.getLogger();
++    private static final long COLLISION_OVERFLOW_WARNING_INTERVAL = TimeUnit.MINUTES.toMillis(5L);
++    private static final AtomicLong NEXT_COLLISION_OVERFLOW_WARNING = new AtomicLong();
++    private CollisionBudget pushCollisionBudget; // created by the first bounded query of the vehicle
++    private CollisionBudget hardCollisionBudget;
++    // BTCCore end
+     protected static final EntityDataAccessor<Integer> DATA_ID_HURT = SynchedEntityData.defineId(VehicleEntity.class, EntityDataSerializers.INT);
+     protected static final EntityDataAccessor<Integer> DATA_ID_HURTDIR = SynchedEntityData.defineId(VehicleEntity.class, EntityDataSerializers.INT);
+     protected static final EntityDataAccessor<Float> DATA_ID_DAMAGE = SynchedEntityData.defineId(VehicleEntity.class, EntityDataSerializers.FLOAT);
+@@ -131,6 +148,123 @@ public abstract class VehicleEntity extends Entity {
+         return this.entityData.get(DATA_ID_HURTDIR);
+     }
+ 
++    // BTCCore start - Scissors-ASP b3d0a42ada, ed6f5763df: bound collision queries without destroying legitimate crowded vehicles (performance.vehicle-collisions.bound-work)
++    protected List<Entity> getCollisionEntities(final AABB hitbox, final @Nullable Predicate<? super Entity> predicate) {
++        if (!dev.btc.core.performance.VehicleLimits.collisionsBounded()) {
++            return predicate == null ? this.level().getEntities(this, hitbox) : this.level().getEntities(this, hitbox, predicate);
++        }
++        if (this.pushCollisionBudget == null) {
++            this.pushCollisionBudget = new CollisionBudget();
++        }
++        return this.getCollisionEntities(hitbox, predicate, this.pushCollisionBudget, false);
++    }
++
++    public final List<Entity> getHardCollisionEntities(final AABB hitbox, final @Nullable Predicate<? super Entity> predicate) {
++        if (!dev.btc.core.performance.VehicleLimits.collisionsBounded()) {
++            return predicate == null ? this.level().getEntities(this, hitbox) : this.level().getEntities(this, hitbox, predicate);
++        }
++        if (this.hardCollisionBudget == null) {
++            this.hardCollisionBudget = new CollisionBudget();
++        }
++        return this.getCollisionEntities(hitbox, predicate, this.hardCollisionBudget, !this.moonrise$isHardColliding());
++    }
++
++    private List<Entity> getCollisionEntities(
++        final AABB hitbox, final @Nullable Predicate<? super Entity> predicate, final CollisionBudget budget, final boolean hardOnly
++    ) {
++        int configuredLimit = this.level().isClientSide() ? dev.btc.core.performance.VehicleLimits.maxCollisionCandidates() : this.level().paperConfig().collisions.maxEntityCollisions;
++        int collisionLimit = collisionLimit(configuredLimit);
++        if (collisionLimit == 0) {
++            return List.of();
++        }
++
++        // Movement can query repeatedly in one tick. Do not renew the budget at each query or rail step.
++        budget.reset(this.level().getGameTime(), collisionLimit);
++        int remaining = budget.remainingCandidates;
++        if (remaining == 0 || budget.remainingScanSteps == 0) {
++            this.warnCollisionOverflow(budget, collisionLimit);
++            return List.of();
++        }
++
++        List<Entity> candidates = new ArrayList<>(remaining + 1);
++        // Dragon parts are neither pushable nor hard colliders. Avoid Paper's global part scan here.
++        boolean truncated = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemLevel)this.level())
++            .moonrise$getEntityLookup().getVehicleCollisionEntities(
++                this, hitbox, candidates, remaining + 1, hardOnly, budget
++        );
++        // Charge raw candidates before predicates or events can make a reentrant query.
++        int examined = Math.min(candidates.size(), remaining);
++        budget.remainingCandidates -= examined;
++        if (truncated) {
++            this.warnCollisionOverflow(budget, collisionLimit);
++        }
++        return filterCollisionCandidates(candidates, predicate, examined);
++    }
++
++    private void warnCollisionOverflow(final CollisionBudget budget, final int collisionLimit) {
++        if (!budget.warned && !this.level().isClientSide()) {
++            budget.warned = true;
++            long now = Util.getMillis();
++            long nextWarning = NEXT_COLLISION_OVERFLOW_WARNING.get();
++            if (now >= nextWarning && NEXT_COLLISION_OVERFLOW_WARNING.compareAndSet(nextWarning, now + COLLISION_OVERFLOW_WARNING_INTERVAL)) {
++                LOGGER.warn(
++                    "Skipped excess vehicle collision work for {} with UUID {} at {} in {}. Limit per vehicle per tick: {} candidates and {} scan steps for each of movement and push/pickup checks. Suppressing further vehicle collision warnings for 5 minutes",
++                    this.getType(),
++                    this.getUUID(),
++                    this.blockPosition().toShortString(),
++                    this.level().dimension().identifier(),
++                    collisionLimit,
++                    dev.btc.core.performance.VehicleLimits.maxCollisionScanSteps()
++                );
++            }
++        }
++    }
++
++    static int collisionLimit(final int configuredLimit) {
++        return Math.max(0, Math.min(configuredLimit, dev.btc.core.performance.VehicleLimits.maxCollisionCandidates()));
++    }
++
++    static List<Entity> filterCollisionCandidates(
++        final List<Entity> candidates, final @Nullable Predicate<? super Entity> predicate, final int collisionLimit
++    ) {
++        int examinedCandidates = Math.min(candidates.size(), collisionLimit);
++        List<Entity> entities = new ArrayList<>(examinedCandidates);
++        for (int i = 0; i < examinedCandidates; i++) {
++            Entity entity = candidates.get(i);
++            if (predicate == null || predicate.test(entity)) {
++                entities.add(entity);
++            }
++        }
++        return entities;
++    }
++
++    // Keep movement separate so that movement checks cannot consume the push/pickup budget.
++    public static final class CollisionBudget {
++        private long tick = Long.MIN_VALUE;
++        private int remainingCandidates;
++        private int remainingScanSteps;
++        private boolean warned;
++
++        public void reset(final long tick, final int configuredLimit) {
++            if (this.tick != tick) {
++                this.tick = tick;
++                this.remainingCandidates = collisionLimit(configuredLimit);
++                this.remainingScanSteps = this.remainingCandidates == 0 ? 0 : dev.btc.core.performance.VehicleLimits.maxCollisionScanSteps();
++                this.warned = false;
++            }
++        }
++
++        // Count chunk, section and entity visits, including entities outside the query box.
++        public boolean tryScan() {
++            if (this.remainingScanSteps == 0) {
++                return false;
++            }
++            --this.remainingScanSteps;
++            return true;
++        }
++    }
++    // BTCCore end
++
+     protected void destroy(final ServerLevel level, final DamageSource source) {
+         this.destroy(level, this.getDropItem());
+     }
+diff --git a/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java b/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java
+index 6c9ec44a46b6f40a2b8b008cc50c0cafe5e909e6..5009dd497370ca8869fcc640a84c73a11a945356 100644
+--- a/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java
++++ b/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java
+@@ -322,7 +322,7 @@ public abstract class AbstractBoat extends VehicleEntity implements Leashable {
+             }
+         }
+ 
+-        List<Entity> entities = this.level().getEntities(this, this.getBoundingBox().inflate(0.2F, -0.01F, 0.2F), EntitySelector.pushableBy(this));
++        List<Entity> entities = this.getCollisionEntities(this.getBoundingBox().inflate(0.2F, -0.01F, 0.2F), EntitySelector.pushableBy(this)); // BTCCore - Scissors-ASP b3d0a42ada: bound collision work
+         if (!entities.isEmpty()) {
+             boolean addNewPassengers = !this.level().isClientSide() && !(this.getControllingPassenger() instanceof Player);
+ 
+diff --git a/net/minecraft/world/entity/vehicle/minecart/AbstractMinecart.java b/net/minecraft/world/entity/vehicle/minecart/AbstractMinecart.java
+index c9b7ebf41980ccfcb9434f9773368f62ac947f93..6b08423af2450b77930f64824d162f466c147b6b 100644
+--- a/net/minecraft/world/entity/vehicle/minecart/AbstractMinecart.java
++++ b/net/minecraft/world/entity/vehicle/minecart/AbstractMinecart.java
+@@ -155,6 +155,12 @@ public abstract class AbstractMinecart extends VehicleEntity {
+         return entity;
+     }
+ 
++    // BTCCore - Scissors-ASP b3d0a42ada: expose the shared bounded query to the minecart behaviors of this package
++    @Override
++    protected java.util.List<Entity> getCollisionEntities(final AABB hitbox, final java.util.function.@Nullable Predicate<? super Entity> predicate) {
++        return super.getCollisionEntities(hitbox, predicate);
++    }
++
+     public MinecartBehavior getBehavior() {
+         return this.behavior;
+     }
+diff --git a/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java b/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java
+index eacf2358d0eeb9a4b07181bb01e78e781c2d069d..2abb9216dc2d4bb23161f835dd9b6cc902db3276 100644
+--- a/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java
++++ b/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java
+@@ -522,7 +522,7 @@ public class NewMinecartBehavior extends MinecartBehavior {
+ 
+     public boolean pickupEntities(final AABB hitbox) {
+         if (this.minecart.isRideable() && !this.minecart.isVehicle()) {
+-            List<Entity> entities = this.level().getEntities(this.minecart, hitbox, EntitySelector.pushableBy(this.minecart));
++            List<Entity> entities = this.minecart.getCollisionEntities(hitbox, EntitySelector.pushableBy(this.minecart)); // BTCCore - Scissors-ASP b3d0a42ada: bound collision work
+             if (!entities.isEmpty()) {
+                 for (Entity entity : entities) {
+                     if (!(entity instanceof Player)
+@@ -552,7 +552,7 @@ public class NewMinecartBehavior extends MinecartBehavior {
+     public boolean pushEntities(final AABB hitbox) {
+         boolean pushed = false;
+         if (this.minecart.isRideable()) {
+-            List<Entity> entities = this.level().getEntities(this.minecart, hitbox, EntitySelector.pushableBy(this.minecart));
++            List<Entity> entities = this.minecart.getCollisionEntities(hitbox, EntitySelector.pushableBy(this.minecart)); // BTCCore - Scissors-ASP b3d0a42ada: bound collision work
+             if (!entities.isEmpty()) {
+                 for (Entity entity : entities) {
+                     if (entity instanceof Player
+@@ -577,7 +577,7 @@ public class NewMinecartBehavior extends MinecartBehavior {
+                 }
+             }
+         } else {
+-            for (Entity entity : this.level().getEntities(this.minecart, hitbox)) {
++            for (Entity entity : this.minecart.getCollisionEntities(hitbox, EntitySelector.NO_SPECTATORS)) { // BTCCore - Scissors-ASP b3d0a42ada: bound collision work
+                 if (!this.minecart.hasPassenger(entity) && entity.isPushable() && entity instanceof AbstractMinecart) {
+                     // CraftBukkit start
+                     org.bukkit.event.vehicle.VehicleEntityCollisionEvent collisionEvent = new org.bukkit.event.vehicle.VehicleEntityCollisionEvent(
+diff --git a/net/minecraft/world/entity/vehicle/minecart/OldMinecartBehavior.java b/net/minecraft/world/entity/vehicle/minecart/OldMinecartBehavior.java
+index eece08119c52628d0918d90b595276210062b5ed..a408f6cb8e9a6f71ec4fc11324508667cdc29d42 100644
+--- a/net/minecraft/world/entity/vehicle/minecart/OldMinecartBehavior.java
++++ b/net/minecraft/world/entity/vehicle/minecart/OldMinecartBehavior.java
+@@ -359,7 +359,7 @@ public class OldMinecartBehavior extends MinecartBehavior {
+     public boolean pushAndPickupEntities() {
+         AABB hitbox = this.minecart.getBoundingBox().inflate(0.2F, 0.0, 0.2F);
+         if (this.minecart.isRideable() && this.getDeltaMovement().horizontalDistanceSqr() >= 0.01) {
+-            List<Entity> entities = this.level().getEntities(this.minecart, hitbox, EntitySelector.pushableBy(this.minecart));
++            List<Entity> entities = this.minecart.getCollisionEntities(hitbox, EntitySelector.pushableBy(this.minecart)); // BTCCore - Scissors-ASP b3d0a42ada: bound collision work
+             if (!entities.isEmpty()) {
+                 for (Entity entity : entities) {
+                     if (!(entity instanceof Player)
+@@ -388,7 +388,7 @@ public class OldMinecartBehavior extends MinecartBehavior {
+                 }
+             }
+         } else {
+-            for (Entity entity : this.level().getEntities(this.minecart, hitbox)) {
++            for (Entity entity : this.minecart.getCollisionEntities(hitbox, EntitySelector.NO_SPECTATORS)) { // BTCCore - Scissors-ASP b3d0a42ada: bound collision work
+                 if (!this.minecart.hasPassenger(entity) && entity.isPushable() && entity instanceof AbstractMinecart) {
+                     // CraftBukkit start
+                     org.bukkit.event.vehicle.VehicleEntityCollisionEvent collisionEvent = new org.bukkit.event.vehicle.VehicleEntityCollisionEvent(
+diff --git a/net/minecraft/world/level/EntityGetter.java b/net/minecraft/world/level/EntityGetter.java
+index cc938f43c4a5e947ed87ca2001cbaca4084bf64c..950c030e12f50613065ef97beef8c28d19168e31 100644
+--- a/net/minecraft/world/level/EntityGetter.java
++++ b/net/minecraft/world/level/EntityGetter.java
+@@ -88,7 +88,9 @@ public interface EntityGetter extends ca.spottedleaf.moonrise.patches.chunk_syst
+         testArea = testArea.inflate(-ca.spottedleaf.moonrise.patches.collisions.CollisionUtil.COLLISION_EPSILON, -ca.spottedleaf.moonrise.patches.collisions.CollisionUtil.COLLISION_EPSILON, -ca.spottedleaf.moonrise.patches.collisions.CollisionUtil.COLLISION_EPSILON);
+ 
+         final List<Entity> entities;
+-        if (source != null && ((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)source).moonrise$isHardColliding()) {
++        if (source instanceof net.minecraft.world.entity.vehicle.VehicleEntity vehicle && dev.btc.core.performance.VehicleLimits.collisionsBounded()) {
++            entities = vehicle.getHardCollisionEntities(testArea, null); // BTCCore - Scissors-ASP b3d0a42ada: share the movement budget with the optimized collision path
++        } else if (source != null && ((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)source).moonrise$isHardColliding()) {
+             entities = this.getEntities(source, testArea, null);
+         } else {
+             entities = ((ca.spottedleaf.moonrise.patches.chunk_system.world.ChunkSystemEntityGetter)this).moonrise$getHardCollidingEntities(source, testArea, null);

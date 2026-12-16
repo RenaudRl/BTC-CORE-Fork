@@ -387,6 +387,26 @@ performance:
   chunk-prefetch: true            # Pre-load a 5x5 chunk grid around a player on teleport.
   projectile-pooling: true        # Track and cap the number of active projectiles per world.
 
+  # A crowd of minecarts: 3100 of them in one chunk left a server at 20 TPS and the clients that could see them
+  # unusable (Scissors-ASP b3d0a42ada, GPL-3.0). Both options are off: with them off nothing of the game changes.
+  minecarts:
+    limit-per-chunk:
+      enabled: false           # true = a new minecart (a spawn, a dispenser, a command, a plugin, world generation) is refused
+                               # in a chunk that already holds `max` of them, of any type and in all its vertical sections.
+                               # The minecarts that exist stay, with their cargo; a minecart that moves in, loaded from
+                               # disk or sent through a portal is never refused. One line a five minutes in the console.
+      max: 100                 # Minecarts a chunk takes before a new one is refused.
+  vehicle-collisions:
+    bound-work:
+      enabled: false           # true = a boat or a minecart looks for what it collides with within a budget, per tick and per
+                               # vehicle: one for its movement and one for what it pushes and picks up. Beyond the budget
+                               # the contacts are skipped (crowded vehicles pass through each other); nothing is removed.
+                               # The block collisions are not touched. One line a five minutes in the console.
+      max-candidates: 16       # Entities a vehicle looks at per phase and per tick, at most; the value of
+                               # collisions.max-entity-collisions of the world (Paper) applies too when it is lower.
+      max-scan-steps: 256      # Chunks, sections and entities a vehicle visits per phase and per tick, those that do not
+                               # touch it included.
+
   per-world-tick-rate:
     enabled: false             # Run the custom spawners (phantoms, patrols, wandering trader...) of a world with no player less often. Nothing else of its tick is reduced: see world.freeze-at-rest.
     empty-world-tps: 10        # How many times a second those spawners run in a world with no player.
