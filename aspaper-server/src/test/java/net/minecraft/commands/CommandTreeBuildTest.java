@@ -104,6 +104,26 @@ class CommandTreeBuildTest {
     }
 
     @Test
+    void a_redirect_to_the_live_root_leads_to_the_client_root_and_never_leaks_a_forbidden_command() {
+        // As in Commands#sendCommands: the build starts from a COPY of the live root, while `execute ... run`
+        // redirects to the live root itself
+        final RootCommandNode<Object> live = new RootCommandNode<>();
+        live.addChild(literal("open"));
+        live.addChild(LiteralArgumentBuilder.<Object>literal("secret").requires(source -> false).build());
+        live.addChild(LiteralArgumentBuilder.<Object>literal("execute")
+            .then(LiteralArgumentBuilder.<Object>literal("run").redirect(live)).build());
+        final RootCommandNode<Object> copy = new RootCommandNode<>();
+        live.getChildren().forEach(copy::addChild);
+
+        final RootCommandNode<Object> built = Commands.buildUsableTree(copy, new Object());
+
+        final com.mojang.brigadier.tree.CommandNode<Object> run = built.getChild("execute").getChild("run");
+        assertSame(built, run.getRedirect(), "`run` must redirect to the client root");
+        assertNull(run.getChild("secret"), "a command the source may not use must not come back through the redirect");
+        assertNull(built.getChild("secret"));
+    }
+
+    @Test
     void a_command_the_source_may_not_use_is_left_out() {
         final RootCommandNode<Object> live = new RootCommandNode<>();
         live.addChild(literal("open"));
