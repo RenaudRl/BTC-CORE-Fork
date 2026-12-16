@@ -50,6 +50,35 @@ class PendingSavesTest {
         read.get(20, TimeUnit.SECONDS);
     }
 
+    /** A stop waits for the saves of every world, together: the unload save of an island written when the JVM exits is lost. */
+    @Test
+    void a_stop_waits_for_the_saves_of_every_world_together_and_names_those_still_written() throws Exception {
+        PendingSaves saves = new PendingSaves();
+        CompletableFuture<Void> lands = new CompletableFuture<>();
+        saves.track(ISLAND, lands);
+        saves.track("btcsky_isle_nether_0002", new CompletableFuture<>());
+        saves.track("btcsky_isle_end_0003", new CompletableFuture<>());
+        saves.track("btcsky_isle_end_0004", new CompletableFuture<>());
+        CompletableFuture.delayedExecutor(80, TimeUnit.MILLISECONDS).execute(() -> lands.complete(null));
+
+        long start = System.nanoTime();
+        java.util.List<String> still = saves.awaitAll(Duration.ofMillis(400));
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+        assertTrue(elapsedMs < 800, "three saves that never end are waited for together (400 ms), not one after the other: " + elapsedMs + " ms");
+        assertTrue(elapsedMs >= 350, "but they are waited for: " + elapsedMs + " ms");
+        assertTrue(java.util.Set.copyOf(still).equals(java.util.Set.of("btcsky_isle_nether_0002", "btcsky_isle_end_0003", "btcsky_isle_end_0004")),
+            "the world that landed is not named, the others are: " + still);
+    }
+
+    @Test
+    void a_stop_with_every_save_landed_does_not_wait() {
+        PendingSaves saves = new PendingSaves();
+        saves.track(ISLAND, CompletableFuture.completedFuture(null));
+        assertTrue(saves.awaitAll(Duration.ofSeconds(20)).isEmpty());
+        assertTrue(new PendingSaves().awaitAll(Duration.ofSeconds(20)).isEmpty(), "and with none at all");
+    }
+
     @Test
     void the_saves_of_another_world_are_not_waited_for() {
         PendingSaves saves = new PendingSaves();

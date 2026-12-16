@@ -3,6 +3,7 @@ package dev.btc.core.slime;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,6 +40,31 @@ public final class PendingSaves {
         CompletableFuture<Void> all = this.byWorld.compute(worldName,
             (name, earlier) -> earlier == null || earlier.isDone() ? ended : CompletableFuture.allOf(earlier, ended));
         all.whenComplete((ignored, failure) -> this.byWorld.remove(worldName, all));
+    }
+
+    /**
+     * At a stop (A2): waits until every save tracked, of every world, has ended - all together, at most {@code timeout} in
+     * all, never once per world. Blocking. The saves still being written when it gives up are logged in ERROR, by world.
+     *
+     * @return the names of the worlds whose save is still being written; empty when every one has landed
+     */
+    public List<String> awaitAll(Duration timeout) {
+        Map<String, CompletableFuture<Void>> pending = Map.copyOf(this.byWorld);
+        if (pending.isEmpty()) return List.of();
+        try {
+            CompletableFuture.allOf(pending.values().toArray(CompletableFuture[]::new)).get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            return List.of();
+        } catch (TimeoutException stillWriting) {
+            List<String> names = pending.entrySet().stream().filter(entry -> !entry.getValue().isDone()).map(Map.Entry::getKey).sorted().toList();
+            LOGGER.error("The server is stopping and the last save of {} world(s) is still being written after {}: {}. If the process exits "
+                + "now, those saves are cut short.", names.size(), timeout, names);
+            return names;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return pending.entrySet().stream().filter(entry -> !entry.getValue().isDone()).map(Map.Entry::getKey).sorted().toList();
+        } catch (ExecutionException unreachable) {
+            return List.of(); // Never: every tracked save is handled into a normal completion.
+        }
     }
 
     /**

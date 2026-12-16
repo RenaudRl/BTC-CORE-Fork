@@ -97,8 +97,10 @@ public class AdvancedSlimePaper implements AdvancedSlimePaperAPI {
         // Safety net only: the stop sequence releases the leases through stopLeases(), and this
         // does nothing once it has. Otherwise it waits for the server thread (whose final saves
         // are synchronous) before releasing, so it cannot fence out a final save.
-        Runtime.getRuntime().addShutdownHook(new Thread(
-                () -> leases.shutdown(AdvancedSlimePaper::awaitServerStop), "ASP world lease release on exit"));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            leases.shutdown(AdvancedSlimePaper::awaitServerStop);
+            awaitLastSaves(); // BTC-CORE (6.10): the server has stopped; no JVM exit under a save still being written
+        }, "ASP world lease release on exit"));
     }
 
     static {
@@ -460,6 +462,17 @@ public class AdvancedSlimePaper implements AdvancedSlimePaperAPI {
     public void stopLeases() {
         if (!Bukkit.isStopping()) return;
         leases.shutdown(this::saveLeasedWorlds);
+        awaitLastSaves();
+    }
+
+    /**
+     * BTC-CORE (6.10): at a stop, waits for every save still being written, of every world and whatever its source: the lease
+     * keeper only waits for those of leased worlds, and the file source of the islands holds no lease. The unload save of an
+     * island just unloaded is written on a pool thread, and the JVM does not wait for it when it exits. All together, at most
+     * {@link #LAST_SAVE_TIMEOUT} in all.
+     */
+    private void awaitLastSaves() {
+        pendingSaves.awaitAll(LAST_SAVE_TIMEOUT);
     }
 
     private void saveLeasedWorlds() {
