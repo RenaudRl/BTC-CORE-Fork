@@ -620,8 +620,15 @@ security:
   # they are above what a shulker box holding items with a long lore weighs, and below the 28 000 entries of
   # the item that stalled a server. A value that is not above zero reads as its default.
   item-components:
-    enabled: true              # false = nothing is bounded but the depth Paper already bounds.
-    max-depth: 32              # Levels of nesting of the value of one component.
+    enabled: true              # false = no component is measured when an item is stored (written or read), when an item is sent
+                               # to a client, and nothing is removed for its weight. What a client sends is still read as before:
+                               # duplicate components and a number of components above the registry are refused, a component the
+                               # persistent codec cannot write (fail-closed) is removed, and the depth stays at what Paper allows
+                               # for a tag (512). It is the measure that has a cost on every send: see the key below to cut only that.
+    measure-on-network-encode: true   # false = an item sent to a client is not measured (the cost of every send); what is stored, and what a
+                               # client sends, are measured as before. Ignored when enabled is false. true is the protection:
+                               # an item built by a plugin cannot send an oversized component to a client.
+    max-depth: 32             # Levels of nesting of the value of one component.
     max-nodes-per-component: 16384   # Values, keys and list elements of one component.
     max-nodes-per-item: 65536  # The same, for all the components of one item together.
     max-string-chars: 262144   # Characters of the strings of one component, and of one item together.

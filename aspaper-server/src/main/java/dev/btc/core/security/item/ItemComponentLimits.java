@@ -4,6 +4,7 @@ import io.papermc.paper.util.CountingOps;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.Tag;
+import java.util.concurrent.atomic.LongAdder;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -18,11 +19,17 @@ public final class ItemComponentLimits {
     /** The numbers a server starts with, and the defaults of the keys. */
     public static final ItemComponentLimits DEFAULTS = new ItemComponentLimits(32, 16_384L, 65_536L, 262_144L, 65_536, 262_144, 262_144L, 4_194_304L, 1_048_576);
 
-    /** Nothing is bounded but what Paper already bounds (the depth of an NBT tag); {@code enabled: false}. */
+    /**
+     * Nothing is bounded but what Paper already bounds (the depth of an NBT tag); {@code enabled: false}. Not measured
+     * at all when an item is written, stored or sent; what a client sends is still measured, see {@link #enabled()}.
+     */
     public static final ItemComponentLimits UNBOUNDED = new ItemComponentLimits(Tag.MAX_DEPTH, Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE,
-        Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
+        Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE, false, false);
 
     private static volatile ItemComponentLimits current = DEFAULTS;
+
+    /** How many components were measured since the start (one per component and per measure): a test reads the work, not the time. */
+    private static final LongAdder MEASUREMENTS = new LongAdder();
 
     private final int maxDepth;
     private final long maxNodesPerComponent;
@@ -35,9 +42,19 @@ public final class ItemComponentLimits {
     private final int untrustedMaxCarrierBytes;
     private final CountingOps countingOps;
     private final CountingOps carrierCountingOps;
+    private final boolean enabled;
+    private final boolean measureOnNetworkEncode;
 
     public ItemComponentLimits(int maxDepth, long maxNodesPerComponent, long maxNodesPerItem, long maxStringChars, int untrustedMaxBytes, int untrustedMaxBookBytes,
         long maxNodesPerCarrier, long maxStringCharsPerCarrier, int untrustedMaxCarrierBytes) {
+        this(maxDepth, maxNodesPerComponent, maxNodesPerItem, maxStringChars, untrustedMaxBytes, untrustedMaxBookBytes, maxNodesPerCarrier, maxStringCharsPerCarrier,
+            untrustedMaxCarrierBytes, true, true);
+    }
+
+    public ItemComponentLimits(int maxDepth, long maxNodesPerComponent, long maxNodesPerItem, long maxStringChars, int untrustedMaxBytes, int untrustedMaxBookBytes,
+        long maxNodesPerCarrier, long maxStringCharsPerCarrier, int untrustedMaxCarrierBytes, boolean enabled, boolean measureOnNetworkEncode) {
+        this.enabled = enabled;
+        this.measureOnNetworkEncode = measureOnNetworkEncode;
         this.maxDepth = maxDepth;
         this.maxNodesPerComponent = maxNodesPerComponent;
         this.maxNodesPerItem = maxNodesPerItem;
@@ -57,6 +74,30 @@ public final class ItemComponentLimits {
 
     public static void configure(ItemComponentLimits limits) {
         current = limits;
+    }
+
+    /** Called once for every component measured, wherever. */
+    public static void recordMeasurement() {
+        MEASUREMENTS.increment();
+    }
+
+    /** How many components were measured since the start. */
+    public static long measurements() {
+        return MEASUREMENTS.sum();
+    }
+
+    /**
+     * {@code false} when {@code security.item-components.enabled} is false: nothing that the server writes (storage,
+     * network) or reads from storage is measured. What a client sends is still read as before: duplicate components and
+     * their number are refused, and a component that cannot be measured (the persistent codec refuses it) is removed.
+     */
+    public boolean enabled() {
+        return this.enabled;
+    }
+
+    /** {@code security.item-components.measure-on-network-encode}: whether an item is measured when it is sent to a client. */
+    public boolean measureOnNetworkEncode() {
+        return this.measureOnNetworkEncode;
     }
 
     /** Levels of nesting of the value of one component. */

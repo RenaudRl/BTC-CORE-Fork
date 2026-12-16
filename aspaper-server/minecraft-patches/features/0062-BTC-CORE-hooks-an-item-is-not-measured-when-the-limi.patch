@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 10:46:07 +0100
+Subject: [PATCH] BTC-CORE hooks: an item is not measured when the limits are
+ off or when sending is not measured, and a verdict over the limits is
+ remembered (7.11)
+
+Follow-up of the port of ScissorsMC/Scissors-ASP 3090705722 (GPL-3.0). With security.item-components.enabled: false nothing that is written, stored or sent is measured (the network encode measured with the unbounded limits at every send); what a client sends is still measured, so the fail-closed decode stays. The key measure-on-network-encode cuts the measure of the network encode alone. The verdict on a component that is over the limits is kept by identity of its value (weak keys, 256 entries, only for the network encode, tied to the limits in force), because the encoder cache of the components keeps no failure and the same value was measured again at every send. Every component measured is counted (ItemComponentLimits.measurements).
+
+diff --git a/net/minecraft/core/component/DataComponentPatch.java b/net/minecraft/core/component/DataComponentPatch.java
+index 9d634e431d6eeb9a1d512193d7372f3391fc6005..449a4a10300489cac069be91ac14736588d2397b 100644
+--- a/net/minecraft/core/component/DataComponentPatch.java
++++ b/net/minecraft/core/component/DataComponentPatch.java
+@@ -68,7 +68,10 @@ public final class DataComponentPatch {
+ 
+         @Override
+         public <T> DataResult<T> encode(final DataComponentPatch input, final DynamicOps<T> ops, final T prefix) {
+-            return DataComponentPatch.RAW_CODEC.encode(input.sanitizeOversized(ops, "persistent encode", false), ops, prefix);
++            // BTCCore - enabled: false measures nothing of what is stored
++            return DataComponentPatch.RAW_CODEC.encode(
++                dev.btc.core.security.item.ItemComponentLimits.current().enabled() ? input.sanitizeOversized(ops, "persistent encode", false, false) : input, ops, prefix
++            );
+         }
+     };
+     // Scissors end - bound the work represented by every item component, including components nested inside lock predicates
+@@ -151,7 +154,7 @@ public final class DataComponentPatch {
+                     .createSerializationContext(dev.btc.core.security.item.ItemComponentLimits.current().countingOps());
+                 DataComponentPatch decoded = new DataComponentPatch(map);
+                 DataComponentPatch sanitized = decoded.sanitizeOversized(
+-                    countingOps, delimited ? "untrusted network decode" : "network decode", true // BTCCore - decoding on the server is reading what a client sent
++                    countingOps, delimited ? "untrusted network decode" : "network decode", true, false // BTCCore - decoding on the server is reading what a client sent: measured even with enabled: false
+                 );
+                 return sanitizedDuringDecode || sanitized != decoded || sanitationRevision != dev.btc.core.security.item.UnsafeEquipment.sanitationRevision()
+                     ? sanitized.markSanitizedDuringDecode() : sanitized;
+@@ -236,6 +239,9 @@ public final class DataComponentPatch {
+             warnOversized(null, source, "component count exceeds " + maximumEntries);
+             return ops.emptyMap();
+         }
++        if (!dev.btc.core.security.item.ItemComponentLimits.current().enabled()) {
++            return input; // BTCCore - enabled: false measures nothing of what is read from storage; the number of components is checked above
++        }
+ 
+         T result = input;
+         java.util.List<dev.btc.core.security.item.ItemBudgetSelection.Weighted<String>> weighted = new java.util.ArrayList<>();
+@@ -250,6 +256,7 @@ public final class DataComponentPatch {
+                 continue; // Scissors-ASP 70ecf94ad4, here also for what is read back from storage: the registry bounds it
+             }
+             final io.papermc.paper.util.CountingOps.Value complexity;
++            dev.btc.core.security.item.ItemComponentLimits.recordMeasurement();
+             try {
+                 complexity = ops.convertTo(dev.btc.core.security.item.ItemComponentLimits.current().countingOps(keyType), entry.getSecond());
+             } catch (final DecoderException | ArithmeticException exception) {
+@@ -280,16 +287,31 @@ public final class DataComponentPatch {
+ 
+     /** BTCCore - the patch as it is written to a client: the components over the budget are left out, the rest is this patch. */
+     public DataComponentPatch sanitizedForNetworkEncode(final net.minecraft.core.RegistryAccess registryAccess) {
+-        DynamicOps<io.papermc.paper.util.CountingOps.Value> countingOps = registryAccess
+-            .createSerializationContext(dev.btc.core.security.item.ItemComponentLimits.current().countingOps());
+-        return this.sanitizeOversized(countingOps, "network encode", false);
++        dev.btc.core.security.item.ItemComponentLimits limits = dev.btc.core.security.item.ItemComponentLimits.current();
++        if (!limits.enabled() || !limits.measureOnNetworkEncode()) {
++            return this; // BTCCore - enabled: false, or security.item-components.measure-on-network-encode: false: what is sent is not measured
++        }
++        DynamicOps<io.papermc.paper.util.CountingOps.Value> countingOps = registryAccess.createSerializationContext(limits.countingOps());
++        return this.sanitizeOversized(countingOps, "network encode", false, true);
++    }
++
++    // The verdict on a value that is over the limits, by identity of the value (weak keys): the encoder cache of the components does not keep a
++    // failure, so the same oversized value was measured again at every send. Only a failure is kept: a stale verdict can take a component away from
++    // a client for as long as the value is the same object and the limits the same, it can never let one through.
++    private record OversizeVerdict(DataComponentType<?> type, dev.btc.core.security.item.ItemComponentLimits limits, String reason) {
+     }
+ 
++    private static final com.google.common.cache.Cache<Object, OversizeVerdict> OVERSIZE_VERDICTS = com.google.common.cache.CacheBuilder.newBuilder()
++        .weakKeys()
++        .maximumSize(256)
++        .build();
++
+     // BTCCore - failClosed: what a client sent and the persistent codec cannot write is removed; what the server built is left to the real encoder
+-    private DataComponentPatch sanitizeOversized(final DynamicOps<?> contextOps, final String source, final boolean failClosed) {
++    private DataComponentPatch sanitizeOversized(final DynamicOps<?> contextOps, final String source, final boolean failClosed, final boolean rememberVerdicts) {
+         if (this.map.isEmpty()) {
+             return this;
+         }
++        final dev.btc.core.security.item.ItemComponentLimits currentLimits = dev.btc.core.security.item.ItemComponentLimits.current();
+ 
+         Reference2ObjectMap<DataComponentType<?>, Object> sanitized = new Reference2ObjectArrayMap<>(this.map.size());
+         java.util.List<dev.btc.core.security.item.ItemBudgetSelection.Weighted<DataComponentType<?>>> weighted = new java.util.ArrayList<>();
+@@ -311,12 +333,23 @@ public final class DataComponentPatch {
+                 sanitized.put(entry.getKey(), value);
+                 continue;
+             }
++            if (rememberVerdicts) {
++                OversizeVerdict verdict = OVERSIZE_VERDICTS.getIfPresent(value);
++                if (verdict != null && verdict.type() == entry.getKey() && verdict.limits() == currentLimits) {
++                    changed = true;
++                    warnOversized(entry.getKey(), source, verdict.reason());
++                    continue;
++                }
++            }
+             final io.papermc.paper.util.CountingOps.Value complexity;
+             try {
+                 complexity = encodeComplexity(contextOps, entry.getKey(), value);
+             } catch (final DecoderException | ArithmeticException exception) {
+                 changed = true;
+                 warnOversized(entry.getKey(), source, exception.getMessage());
++                if (rememberVerdicts) {
++                    OVERSIZE_VERDICTS.put(value, new OversizeVerdict(entry.getKey(), currentLimits, String.valueOf(exception.getMessage())));
++                }
+                 continue;
+             }
+ 
+@@ -354,6 +387,7 @@ public final class DataComponentPatch {
+     private static io.papermc.paper.util.CountingOps.@Nullable Value encodeComplexity(
+         final DynamicOps<?> contextOps, final DataComponentType<?> type, final Object value
+     ) {
++        dev.btc.core.security.item.ItemComponentLimits.recordMeasurement();
+         DynamicOps<io.papermc.paper.util.CountingOps.Value> countingOps = contextOps instanceof RegistryOps<?> registryOps
+             ? ((RegistryOps)registryOps).withParent(dev.btc.core.security.item.ItemComponentLimits.current().countingOps(type))
+             : dev.btc.core.security.item.ItemComponentLimits.current().countingOps(type);

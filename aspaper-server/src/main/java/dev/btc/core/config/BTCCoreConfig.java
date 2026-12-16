@@ -416,6 +416,7 @@ public final class BTCCoreConfig {
 
     // Item components: the work the codecs of the components of an item may be asked to do (Scissors-ASP 3090705722).
     public static boolean itemComponentsEnabled = true;
+    public static boolean itemComponentsMeasureOnNetworkEncode = true;
     public static int itemComponentsMaxDepth = 32;
     public static int itemComponentsMaxNodesPerComponent = 16_384;
     public static int itemComponentsMaxNodesPerItem = 65_536;
@@ -1190,10 +1191,12 @@ public final class BTCCoreConfig {
         itemComponentsMaxNodesPerCarrier = positive(getInt("security.item-components.max-nodes-per-carrier", 262_144), 262_144);
         itemComponentsMaxStringCharsPerCarrier = positive(getInt("security.item-components.max-string-chars-per-carrier", 4_194_304), 4_194_304);
         itemComponentsUntrustedMaxCarrierBytes = positive(getInt("security.item-components.untrusted-max-carrier-bytes", 1_048_576), 1_048_576);
+        itemComponentsMeasureOnNetworkEncode = getBoolean("security.item-components.measure-on-network-encode", true);
         dev.btc.core.security.item.ItemComponentLimits.configure(itemComponentsEnabled
             ? new dev.btc.core.security.item.ItemComponentLimits(itemComponentsMaxDepth, itemComponentsMaxNodesPerComponent, itemComponentsMaxNodesPerItem,
                 itemComponentsMaxStringChars, itemComponentsUntrustedMaxBytes, itemComponentsUntrustedMaxBookBytes,
-                itemComponentsMaxNodesPerCarrier, itemComponentsMaxStringCharsPerCarrier, itemComponentsUntrustedMaxCarrierBytes)
+                itemComponentsMaxNodesPerCarrier, itemComponentsMaxStringCharsPerCarrier, itemComponentsUntrustedMaxCarrierBytes,
+                true, itemComponentsMeasureOnNetworkEncode)
             : dev.btc.core.security.item.ItemComponentLimits.UNBOUNDED);
 
         minecartLimitPerChunk = getBoolean("performance.minecarts.limit-per-chunk.enabled", false);
