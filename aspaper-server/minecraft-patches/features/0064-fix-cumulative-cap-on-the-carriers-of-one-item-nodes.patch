@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 11:04:18 +0100
+Subject: [PATCH] fix: cumulative cap on the carriers of one item (nodes,
+ characters, bytes)
+
+Several carriers (container, bundle_contents, charged_projectiles, block_entity_data,
+use_remainder), each just under the carrier budget, added up to a multiple of it. They now
+share the carrier budget once: stored and loaded items measure them together and drop the
+heaviest first; a client item read from the network counts the bytes of the carriers kept.
+
+Follow-up of the port of ScissorsMC/Scissors-ASP 3090705722 (GPL-3.0)
+
+diff --git a/net/minecraft/core/component/DataComponentPatch.java b/net/minecraft/core/component/DataComponentPatch.java
+index 449a4a10300489cac069be91ac14736588d2397b..3372b513226554226c4701d070965f068390b872 100644
+--- a/net/minecraft/core/component/DataComponentPatch.java
++++ b/net/minecraft/core/component/DataComponentPatch.java
+@@ -6,6 +6,7 @@ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.DataResult;
+ import com.mojang.serialization.DynamicOps;
+ import com.mojang.serialization.MapLike;
++import dev.btc.core.security.item.ItemBudgetSelection.Weighted; // BTCCore
+ import io.netty.handler.codec.DecoderException;
+ import it.unimi.dsi.fastutil.objects.ObjectIterable;
+ import it.unimi.dsi.fastutil.objects.Reference2ObjectArrayMap;
+@@ -113,6 +114,7 @@ public final class DataComponentPatch {
+                 Reference2ObjectMap<DataComponentType<?>, Object> map = new Reference2ObjectArrayMap<>(Math.min(expectedSize, 65536));
+                 Set<DataComponentType<?>> seenTypes = Sets.newIdentityHashSet();
+                 boolean sanitizedDuringDecode = false;
++                long carrierBytes = 0L; // BTCCore - bytes of the carriers kept so far in this item
+ 
+                 for (int i = 0; i < positiveCount; i++) {
+                     DataComponentType<?> type = DataComponentType.STREAM_CODEC.decode(input);
+@@ -131,6 +133,17 @@ public final class DataComponentPatch {
+                             sanitizedDuringDecode = true;
+                             continue;
+                         }
++                        if (dev.btc.core.security.item.ItemComponentLimits.isCarrier(type)) {
++                            // BTCCore - the carriers of one item share one byte budget: several of them, each under the limit, do not add up to more
++                            long carrierLimit = dev.btc.core.security.item.ItemComponentLimits.current().untrustedMaxCarrierBytes();
++                            if (carrierBytes + size > carrierLimit) {
++                                input.skipBytes(size);
++                                warnOversized(type, "untrusted network decode", "the carriers of the item together are over " + carrierLimit + " bytes (this one: " + size + " bytes, " + carrierBytes + " already kept)");
++                                sanitizedDuringDecode = true;
++                                continue;
++                            }
++                            carrierBytes += size;
++                        }
+ 
+                         int index = input.readerIndex();
+                         RegistryFriendlyByteBuf componentInput = new RegistryFriendlyByteBuf(input.slice(index, size), input);
+@@ -244,7 +257,8 @@ public final class DataComponentPatch {
+         }
+ 
+         T result = input;
+-        java.util.List<dev.btc.core.security.item.ItemBudgetSelection.Weighted<String>> weighted = new java.util.ArrayList<>();
++        java.util.List<Weighted<String>> weighted = new java.util.ArrayList<>();
++        java.util.List<Weighted<String>> carriers = new java.util.ArrayList<>();
+         for (Pair<T, T> entry : entries) {
+             Optional<String> keyResult = ops.getStringValue(entry.getFirst()).result();
+             if (keyResult.isEmpty() || keyResult.get().startsWith(REMOVED_PREFIX)) {
+@@ -265,20 +279,33 @@ public final class DataComponentPatch {
+                 continue;
+             }
+ 
++            Weighted<String> part = new Weighted<>(keyResult.get(), keyResult.get(), complexity.nodes(), complexity.stringChars());
++            // BTCCore - a carrier has its own limit, and all the carriers of the item share one budget apart from the total of the item
+             if (keyType != null && dev.btc.core.security.item.ItemComponentLimits.isCarrier(keyType)) {
+-                continue; // BTCCore - a carrier has its own limit and is not part of the total of the item
++                carriers.add(part);
++            } else {
++                weighted.add(part);
+             }
+-            weighted.add(new dev.btc.core.security.item.ItemBudgetSelection.Weighted<>(keyResult.get(), keyResult.get(), complexity.nodes(), complexity.stringChars()));
+         }
+         // BTCCore - the components together are over the total of the item: the heaviest go first, not the last in the order of the map
+         dev.btc.core.security.item.ItemComponentLimits limits = dev.btc.core.security.item.ItemComponentLimits.current();
+-        for (dev.btc.core.security.item.ItemBudgetSelection.Weighted<String> over : dev.btc.core.security.item.ItemBudgetSelection.overBudget(weighted, limits.maxNodesPerItem(), limits.maxStringChars())) {
++        for (Weighted<String> over : dev.btc.core.security.item.ItemBudgetSelection.overBudget(weighted, limits.maxNodesPerItem(), limits.maxStringChars())) {
+             result = ops.remove(result, over.key());
+             warnOversized(componentType(over.key()), source, totalExceeded(over));
+         }
++        for (Weighted<String> over : dev.btc.core.security.item.ItemBudgetSelection.overBudget(carriers, limits.maxNodesPerCarrier(), limits.maxStringCharsPerCarrier())) {
++            result = ops.remove(result, over.key());
++            warnOversized(componentType(over.key()), source, carriersExceeded(over));
++        }
+         return result;
+     }
+ 
++    private static String carriersExceeded(final Weighted<?> over) {
++        dev.btc.core.security.item.ItemComponentLimits limits = dev.btc.core.security.item.ItemComponentLimits.current();
++        return "the carriers of the item together are over " + limits.maxNodesPerCarrier() + " nodes or " + limits.maxStringCharsPerCarrier()
++            + " string characters, this one is the heaviest left: " + over.nodes() + " nodes, " + over.stringChars() + " string characters";
++    }
++
+     private static String totalExceeded(final dev.btc.core.security.item.ItemBudgetSelection.Weighted<?> over) {
+         dev.btc.core.security.item.ItemComponentLimits limits = dev.btc.core.security.item.ItemComponentLimits.current();
+         return "the components of the item together are over " + limits.maxNodesPerItem() + " nodes or " + limits.maxStringChars()
+@@ -315,6 +342,7 @@ public final class DataComponentPatch {
+ 
+         Reference2ObjectMap<DataComponentType<?>, Object> sanitized = new Reference2ObjectArrayMap<>(this.map.size());
+         java.util.List<dev.btc.core.security.item.ItemBudgetSelection.Weighted<DataComponentType<?>>> weighted = new java.util.ArrayList<>();
++        java.util.List<dev.btc.core.security.item.ItemBudgetSelection.Weighted<DataComponentType<?>>> carriers = new java.util.ArrayList<>();
+         boolean changed = false;
+         for (Entry<DataComponentType<?>, Object> entry : Reference2ObjectMaps.fastIterable(this.map)) {
+             Object value = entry.getValue();
+@@ -365,12 +393,14 @@ public final class DataComponentPatch {
+                 continue;
+             }
+ 
++            Identifier typeId = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(entry.getKey());
++            Weighted<DataComponentType<?>> part = new Weighted<>(entry.getKey(), typeId == null ? "" : typeId.toString(), complexity.nodes(), complexity.stringChars());
++            // BTCCore - a carrier has its own limit, and all the carriers of the item share one budget apart from the total of the item
+             if (dev.btc.core.security.item.ItemComponentLimits.isCarrier(entry.getKey())) {
+-                sanitized.put(entry.getKey(), value); // BTCCore - a carrier has its own limit and is not part of the total of the item
+-                continue;
++                carriers.add(part);
++            } else {
++                weighted.add(part);
+             }
+-            Identifier typeId = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(entry.getKey());
+-            weighted.add(new dev.btc.core.security.item.ItemBudgetSelection.Weighted<>(entry.getKey(), typeId == null ? "" : typeId.toString(), complexity.nodes(), complexity.stringChars()));
+             sanitized.put(entry.getKey(), value);
+         }
+         // BTCCore - the components together are over the total of the item: the heaviest go first, not the last in the order of the map
+@@ -380,6 +410,11 @@ public final class DataComponentPatch {
+             sanitized.remove(over.key());
+             warnOversized(over.key(), source, totalExceeded(over));
+         }
++        for (dev.btc.core.security.item.ItemBudgetSelection.Weighted<DataComponentType<?>> over : dev.btc.core.security.item.ItemBudgetSelection.overBudget(carriers, limits.maxNodesPerCarrier(), limits.maxStringCharsPerCarrier())) {
++            changed = true;
++            sanitized.remove(over.key());
++            warnOversized(over.key(), source, carriersExceeded(over));
++        }
+         return changed ? (sanitized.isEmpty() ? EMPTY : new DataComponentPatch(sanitized)) : this;
+     }
+ 

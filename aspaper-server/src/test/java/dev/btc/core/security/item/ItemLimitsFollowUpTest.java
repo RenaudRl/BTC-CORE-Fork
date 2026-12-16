@@ -1,7 +1,8 @@
 package dev.btc.core.security.item;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -33,20 +34,21 @@ import org.junit.jupiter.api.Test;
 @AllFeatures
 class ItemLimitsFollowUpTest {
 
-    // ---- carriers: the components that hold whole items or whole entities ----------------------------------------
+    // ---- carriers: only the components whose value is bounded item by item ---------------------------------------
 
+    /** The raw tags of an entity are not nested items: they keep the budget of an ordinary component, or a mob would carry a carrier's worth. */
     @Test
-    void entity_data_bucket_entity_data_and_use_remainder_are_carriers() {
-        assertTrue(ItemComponentLimits.isCarrier(DataComponents.ENTITY_DATA));
-        assertTrue(ItemComponentLimits.isCarrier(DataComponents.BUCKET_ENTITY_DATA));
-        assertTrue(ItemComponentLimits.isCarrier(DataComponents.USE_REMAINDER));
+    void use_remainder_is_a_carrier_and_the_raw_entity_data_are_not() {
+        assertTrue(ItemComponentLimits.isCarrier(DataComponents.USE_REMAINDER), "its item goes through the codec that bounds each component");
+        assertFalse(ItemComponentLimits.isCarrier(DataComponents.ENTITY_DATA));
+        assertFalse(ItemComponentLimits.isCarrier(DataComponents.BUCKET_ENTITY_DATA));
     }
 
     @Test
-    void a_bucket_holding_an_entity_that_weighs_more_than_a_component_is_kept_as_a_carrier() {
+    void a_bucket_entity_that_weighs_more_than_a_component_is_removed_like_any_component() {
         RegistryOps<Tag> ops = RegistryHelper.registryAccess().createSerializationContext(NbtOps.INSTANCE);
         ListTag inventory = new ListTag();
-        for (int i = 0; i < 20_000; i++) { // above the 16 384 nodes of a component, far under the 262 144 of a carrier
+        for (int i = 0; i < 20_000; i++) { // above the 16 384 nodes of a component
             inventory.add(IntTag.valueOf(i));
         }
         CompoundTag entity = new CompoundTag();
@@ -56,9 +58,8 @@ class ItemLimitsFollowUpTest {
 
         DataComponentPatch decoded = DataComponentPatch.CODEC.parse(ops, components).getOrThrow();
 
-        assertNotNull(decoded.get(DataComponentMap.EMPTY, DataComponents.BUCKET_ENTITY_DATA), "the entity of a bucket has the budget of a carrier");
+        assertNull(decoded.get(DataComponentMap.EMPTY, DataComponents.BUCKET_ENTITY_DATA), "the entity of a bucket does not get the budget of a carrier");
     }
-
     // ---- a slot that was already invalid is not emptied when another slot is clamped ------------------------------
 
     @Test
