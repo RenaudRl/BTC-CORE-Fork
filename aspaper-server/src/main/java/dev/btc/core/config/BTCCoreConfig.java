@@ -410,6 +410,10 @@ public final class BTCCoreConfig {
     // ceiling): higher than cpsLimitMax so jitter is not punished, but finite so a flood is.
     public static int cpsLimitMiningMax = 30;
 
+    // Unsafe equipment (Scissors-ASP efac43ca5e): what a player may hold in slots no screen shows.
+    public static boolean unsafeEquipmentBlockAnimalSlots = true;
+    public static boolean unsafeEquipmentRestrictCameraOverlays = false;
+
     // Item components: the work the codecs of the components of an item may be asked to do (Scissors-ASP 3090705722).
     public static boolean itemComponentsEnabled = true;
     public static int itemComponentsMaxDepth = 32;
@@ -1156,6 +1160,9 @@ public final class BTCCoreConfig {
         cpsLimitEnabled = getBoolean("security.cps-limit.enabled", true);
         cpsLimitMax = getInt("security.cps-limit.max", 20);
         cpsLimitMiningMax = getInt("security.cps-limit.mining-max", 30);
+
+        unsafeEquipmentBlockAnimalSlots = getBoolean("security.unsafe-equipment.block-animal-slots", true);
+        unsafeEquipmentRestrictCameraOverlays = getBoolean("security.unsafe-equipment.restrict-camera-overlays", false);
 
         itemComponentsEnabled = getBoolean("security.item-components.enabled", true);
         itemComponentsMaxDepth = positive(getInt("security.item-components.max-depth", 32), 32);

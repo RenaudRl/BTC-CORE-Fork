@@ -583,6 +583,16 @@ security:
                                # client swings once per tick, 20/s). Still a ceiling: a client that starts
                                # one dig and floods swings is blocked above it. Never below 'max'.
 
+  # Equipment a player cannot see: attribute modifiers that are not finite (NaN, infinity) are always refused, in items,
+  # in saved players and in the attributes of any entity; the two keys below are the restrictions that could touch
+  # content. A player that already carries such an item is repaired when its data is loaded: the item goes back to the
+  # inventory (or waits in the save until there is room) and its effects are removed. Scissors-ASP efac43ca5e (GPL-3.0).
+  unsafe-equipment:
+    block-animal-slots: true   # A player has no body and no saddle slot: an item equippable only there is not worn, and an
+                               # item that lists the player among its wearers there loses the player. false = vanilla.
+    restrict-camera-overlays: false   # true = a camera overlay (a full-screen image over the view of the wearer) is only
+                                      # allowed for the vanilla pumpkin, on the head. false = any overlay of a resource pack.
+
   # The work the codecs of the components of an item may be asked to do, wherever an item is read or written:
   # stored items (chests, player files), items a player sends from the creative inventory, items a plugin builds.
   # A component above a limit is removed from the item (the item and its other components stay) and the console

@@ -1,0 +1,421 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 09:08:16 +0100
+Subject: [PATCH] BTC-CORE hooks: unsafe equipment is refused and the players
+ that carry it are repaired (7.2)
+
+Ported from ScissorsMC/Scissors-ASP efac43ca5e (Telesphoreo, GPL-3.0), patch 0013. Attribute modifiers and bases that are not finite are discarded at every entry (AttributeInstance, ItemAttributeModifiers), a modifier replaced with another operation leaves nothing behind. A player has no body and no saddle slot (Equippable and PlayerEquipment refuse them), the saved equipment of such a slot is returned to the inventory when the player loads (or kept in the save, at most 8 stacks, until there is room) and its attribute and enchantment effects are removed. A decode that changed an item through these constructors makes the creative handler resend the slot. The block of the animal slots and the restriction of camera overlays are btccore.yml security.unsafe-equipment.*; the saved key is BtcRecoveredEquipment.
+
+diff --git a/net/minecraft/core/component/DataComponentPatch.java b/net/minecraft/core/component/DataComponentPatch.java
+index 3b9e96c3e61c9500796fc5a074689020142e9b24..79c45067c2f49cf6df46cce9ae4700a0797f60f9 100644
+--- a/net/minecraft/core/component/DataComponentPatch.java
++++ b/net/minecraft/core/component/DataComponentPatch.java
+@@ -96,6 +96,7 @@ public final class DataComponentPatch {
+         return new StreamCodec<RegistryFriendlyByteBuf, DataComponentPatch>() {
+             @Override
+             public DataComponentPatch decode(final RegistryFriendlyByteBuf input) {
++                long sanitationRevision = dev.btc.core.security.item.UnsafeEquipment.sanitationRevision(); // BTCCore - Scissors-ASP efac43ca5e: record changes inside any nested component
+                 int positiveCount = input.readVarInt();
+                 int negativeCount = input.readVarInt();
+                 if (positiveCount == 0 && negativeCount == 0) {
+@@ -152,7 +153,8 @@ public final class DataComponentPatch {
+                 DataComponentPatch sanitized = decoded.sanitizeOversized(
+                     countingOps, delimited ? "untrusted network decode" : "network decode", true // BTCCore - decoding on the server is reading what a client sent
+                 );
+-                return sanitizedDuringDecode || sanitized != decoded ? sanitized.markSanitizedDuringDecode() : sanitized;
++                return sanitizedDuringDecode || sanitized != decoded || sanitationRevision != dev.btc.core.security.item.UnsafeEquipment.sanitationRevision()
++                    ? sanitized.markSanitizedDuringDecode() : sanitized;
+             }
+ 
+             @Override
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 1a00338a60a09c10315151d0d0bfb079e1409133..c5ae568fe112879da0367c20f2345ce4a798ca6e 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -2266,6 +2266,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+ 
+     public void restoreFrom(final ServerPlayer oldPlayer, final boolean restoreAll) {
++        this.restoreRecoveredEquipment(oldPlayer); // BTCCore - Scissors-ASP efac43ca5e: preserve automatic recovery overflow across respawns
+         this.wardenSpawnTracker = oldPlayer.wardenSpawnTracker;
+         this.chatSession = oldPlayer.chatSession;
+         this.gameMode.setGameModeForPlayer(oldPlayer.gameMode.getGameModeForPlayer(), oldPlayer.gameMode.getPreviousGameModeForPlayer());
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index e10994e3e122d938352a2cd483e8d84a191c04d0..c07b0120e852aeb6233543c30051efb91f854a3e 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -4812,7 +4812,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+         this.stopLocationBasedEffects(brokenItem, inSlot, this.attributes);
+     }
+ 
+-    private void stopLocationBasedEffects(final ItemStack previous, final EquipmentSlot inSlot, final AttributeMap attributes) {
++    protected void stopLocationBasedEffects(final ItemStack previous, final EquipmentSlot inSlot, final AttributeMap attributes) { // BTCCore - Scissors-ASP efac43ca5e: repair legacy player equipment before applying it
+         previous.forEachModifier(inSlot, (attribute, modifier) -> {
+             AttributeInstance instance = attributes.getInstance(attribute);
+             if (instance != null) {
+diff --git a/net/minecraft/world/entity/ai/attributes/AttributeInstance.java b/net/minecraft/world/entity/ai/attributes/AttributeInstance.java
+index 988b49e9b7c0d6d7650b7558f0e827b2245a0d0f..887ec4fb0f0c1c835b91fa934e371595deac7f73 100644
+--- a/net/minecraft/world/entity/ai/attributes/AttributeInstance.java
++++ b/net/minecraft/world/entity/ai/attributes/AttributeInstance.java
+@@ -64,8 +64,13 @@ public class AttributeInstance {
+     }
+ 
+     public void setBaseValue(final double baseValue) {
+-        if (baseValue != this.baseValue) {
+-            this.baseValue = baseValue;
++        // BTCCore - Scissors-ASP efac43ca5e: do not retain non-finite bases from storage, commands, or plugins.
++        double safeValue = Double.isFinite(baseValue) ? baseValue : this.attribute.value().getDefaultValue();
++        if (!Double.isFinite(baseValue)) {
++            dev.btc.core.security.item.UnsafeEquipment.warn("Restored non-finite base for " + this.attribute.getRegisteredName());
++        }
++        if (safeValue != this.baseValue) {
++            this.baseValue = safeValue;
+             this.setDirty();
+         }
+     }
+@@ -91,7 +96,8 @@ public class AttributeInstance {
+         return this.modifierById.get(modifier) != null;
+     }
+ 
+-    private void addModifier(final AttributeModifier modifier) {
++    private boolean addModifier(final AttributeModifier modifier) {
++        if (!this.isSafeModifier(modifier)) return false; // BTCCore - Scissors-ASP efac43ca5e: discard unsafe values before attribute arithmetic and synchronization
+         AttributeModifier previous = this.modifierById.putIfAbsent(modifier.id(), modifier);
+         if (previous != null) {
+             throw new IllegalArgumentException("Modifier is already applied on this attribute!");
+@@ -99,11 +105,24 @@ public class AttributeInstance {
+ 
+         this.getModifiers(modifier.operation()).put(modifier.id(), modifier);
+         this.setDirty();
++        return true;
++    }
++
++    private boolean isSafeModifier(final AttributeModifier modifier) {
++        if (Double.isFinite(modifier.amount())) return true;
++        dev.btc.core.security.item.UnsafeEquipment.warn("Discarded non-finite modifier " + modifier.id() + " for " + this.attribute.getRegisteredName());
++        return false;
+     }
+ 
+     public void addOrUpdateTransientModifier(final AttributeModifier modifier) {
++        if (!this.isSafeModifier(modifier)) {
++            this.removeModifier(modifier.id());
++            return;
++        }
+         AttributeModifier oldModifier = this.modifierById.put(modifier.id(), modifier);
+         if (modifier != oldModifier) {
++            // BTCCore - Scissors-ASP efac43ca5e: changing operations must not leave a second, unremovable modifier behind.
++            if (oldModifier != null) this.getModifiers(oldModifier.operation()).remove(modifier.id());
+             this.getModifiers(modifier.operation()).put(modifier.id(), modifier);
+             this.setDirty();
+         }
+@@ -115,13 +134,11 @@ public class AttributeInstance {
+ 
+     public void addOrReplacePermanentModifier(final AttributeModifier modifier) {
+         this.removeModifier(modifier.id());
+-        this.addModifier(modifier);
+-        this.permanentModifiers.put(modifier.id(), modifier);
++        if (this.addModifier(modifier)) this.permanentModifiers.put(modifier.id(), modifier); // BTCCore - Scissors-ASP efac43ca5e: never persist a discarded modifier
+     }
+ 
+     public void addPermanentModifier(final AttributeModifier modifier) {
+-        this.addModifier(modifier);
+-        this.permanentModifiers.put(modifier.id(), modifier);
++        if (this.addModifier(modifier)) this.permanentModifiers.put(modifier.id(), modifier); // BTCCore - Scissors-ASP efac43ca5e: never persist a discarded modifier
+     }
+ 
+     public void addPermanentModifiers(final Collection<AttributeModifier> modifiers) {
+@@ -141,14 +158,13 @@ public class AttributeInstance {
+ 
+     public boolean removeModifier(final Identifier id) {
+         AttributeModifier modifier = this.modifierById.remove(id);
+-        if (modifier == null) {
+-            return false;
++        // BTCCore - Scissors-ASP efac43ca5e: also remove orphaned entries left by older modifier-operation replacements.
++        boolean removed = modifier != null | this.permanentModifiers.remove(id) != null;
++        for (Map<Identifier, AttributeModifier> operation : this.modifiersByOperation.values()) {
++            removed |= operation.remove(id) != null;
+         }
+-
+-        this.getModifiers(modifier.operation()).remove(id);
+-        this.permanentModifiers.remove(id);
+-        this.setDirty();
+-        return true;
++        if (removed) this.setDirty();
++        return removed;
+     }
+ 
+     public void removeModifiers() {
+@@ -210,12 +226,10 @@ public class AttributeInstance {
+     }
+ 
+     public void apply(final AttributeInstance.Packed packed) {
+-        this.baseValue = packed.baseValue;
++        this.setBaseValue(packed.baseValue); // BTCCore - Scissors-ASP efac43ca5e: sanitize saved bases
+ 
+         for (AttributeModifier modifier : packed.modifiers) {
+-            this.modifierById.put(modifier.id(), modifier);
+-            this.getModifiers(modifier.operation()).put(modifier.id(), modifier);
+-            this.permanentModifiers.put(modifier.id(), modifier);
++            this.addOrReplacePermanentModifier(modifier); // BTCCore - Scissors-ASP efac43ca5e: sanitize saved modifiers and duplicate operation IDs
+         }
+ 
+         this.setDirty();
+diff --git a/net/minecraft/world/entity/player/Player.java b/net/minecraft/world/entity/player/Player.java
+index 1019d4554a8c88dce82f2ea19dc3d6692e888e5d..3ef695802f4d856f241612f618d48a947e9c03a1 100644
+--- a/net/minecraft/world/entity/player/Player.java
++++ b/net/minecraft/world/entity/player/Player.java
+@@ -149,6 +149,11 @@ public abstract class Player extends Avatar implements ContainerUser {
+     private static final int DEFAULT_SCORE = 0;
+     public static final float CREATIVE_ENTITY_INTERACTION_RANGE_MODIFIER_VALUE = 2.0F;
+     private final Inventory inventory;
++    private final List<ItemStack> recoveredEquipment = new ArrayList<>(); // BTCCore - Scissors-ASP efac43ca5e: preserve recovery overflow across saves without cancellable drops
++    private boolean equipmentRecoveryPending;
++    private boolean refreshRecoveredEquipmentEffects;
++    private boolean loadingEquipment;
++    private static final int MAX_RECOVERED_EQUIPMENT = 8; // BTCCore - Scissors-ASP efac43ca5e: bound the saved recovery buffer
+     protected PlayerEnderChestContainer enderChestInventory = new PlayerEnderChestContainer(this); // CraftBukkit - add "this" to constructor
+     // Paper start - Rework map holder tracking
+     // maps this player is subscribed to (a holder of), and the subset of those in their inventory or equipment
+@@ -707,7 +712,21 @@ public abstract class Player extends Avatar implements ContainerUser {
+ 
+     @Override
+     protected void readAdditionalSaveData(final ValueInput input) {
+-        super.readAdditionalSaveData(input);
++        this.recoveredEquipment.clear();
++        this.equipmentRecoveryPending = false;
++        for (ItemStack recovered : input.listOrEmpty("BtcRecoveredEquipment", ItemStack.CODEC)) {
++            if (this.recoveredEquipment.size() >= MAX_RECOVERED_EQUIPMENT) {
++                dev.btc.core.security.item.UnsafeEquipment.warn("Discarded excess saved equipment recovery entries for " + this.getUUID());
++                break;
++            }
++            this.recoveredEquipment.add(recovered);
++        }
++        this.loadingEquipment = true;
++        try {
++            super.readAdditionalSaveData(input);
++        } finally {
++            this.loadingEquipment = false;
++        }
+         this.setUUID(this.gameProfile.id());
+         this.inventory.load(input.listOrEmpty("Inventory", ItemStackWithSlot.CODEC));
+         this.inventory.setSelectedSlot(input.getIntOr("SelectedItemSlot", 0));
+@@ -726,6 +745,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+         this.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(this.abilities.getWalkingSpeed());
+         this.enderChestInventory.fromSlots(input.listOrEmpty("EnderItems", ItemStackWithSlot.CODEC));
+         this.setLastDeathLocation(input.read("LastDeathLocation", GlobalPos.CODEC));
++        this.repairUnsafeEquipment(); // BTCCore - Scissors-ASP efac43ca5e: clean saved hidden slots before login synchronization
+     }
+ 
+     @Override
+@@ -744,6 +764,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+         output.store("abilities", Abilities.Packed.CODEC, this.abilities.pack());
+         this.enderChestInventory.storeAsSlots(output.list("EnderItems", ItemStackWithSlot.CODEC));
+         this.lastDeathLocation.ifPresent(pos -> output.store("LastDeathLocation", GlobalPos.CODEC, pos));
++        if (!this.recoveredEquipment.isEmpty()) output.store("BtcRecoveredEquipment", ItemStack.CODEC.listOf(), this.recoveredEquipment); // BTCCore - Scissors-ASP efac43ca5e: retain safe recovery overflow
+     }
+ 
+     @Override
+@@ -2041,7 +2062,42 @@ public abstract class Player extends Avatar implements ContainerUser {
+     // Paper start - Force update attributes.
+     @Override
+     public void detectEquipmentUpdates() {
++        boolean repaired = this.repairUnsafeEquipment(); // BTCCore - Scissors-ASP efac43ca5e: finish recovery after rejecting unsupported equipment storage
+         super.detectEquipmentUpdates();
++        if (this.refreshRecoveredEquipmentEffects) {
++            this.refreshRecoveredEquipmentEffects = false;
++            // BTCCore - Scissors-ASP efac43ca5e: preserve old snapshots for cleanup and events, then restore shared modifier IDs.
++            for (EquipmentSlot slot : EquipmentSlot.VALUES) {
++                ItemStack item = this.getItemBySlot(slot);
++                if (!this.canUseSlot(slot) || item.isEmpty() || item.isBroken()) continue;
++                item.forEachModifier(slot, (attribute, modifier) -> {
++                    var instance = this.getAttributes().getInstance(attribute);
++                    if (instance != null) {
++                        instance.removeModifier(modifier.id());
++                        instance.addTransientModifier(modifier);
++                    }
++                });
++                for (var enchantment : item.getEnchantments().entrySet()) {
++                    var active = this.activeLocationDependentEnchantments(slot).get(enchantment.getKey().value());
++                    if (active != null) {
++                        for (var effect : active) dev.btc.core.security.item.UnsafeEquipment.restoreAttributeEffect(effect, enchantment.getIntValue(), slot, this);
++                    }
++                }
++            }
++        }
++        if (repaired && this instanceof net.minecraft.server.level.ServerPlayer player && player.connection != null) {
++            // BTCCore - Scissors-ASP efac43ca5e: the owner also needs hidden-slot, attribute, velocity, and inventory corrections.
++            java.util.List<com.mojang.datafixers.util.Pair<EquipmentSlot, ItemStack>> equipment = new java.util.ArrayList<>();
++            for (EquipmentSlot slot : EquipmentSlot.VALUES) {
++                equipment.add(com.mojang.datafixers.util.Pair.of(slot, this.getItemBySlot(slot).copy()));
++            }
++            player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket(this.getId(), equipment));
++            player.connection.send(new net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket(this.getId(), this.getAttributes().getSyncableAttributes()));
++            player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket(this));
++            player.onUpdateAbilities();
++            player.inventoryMenu.sendAllDataToRemote();
++            if (player.containerMenu != player.inventoryMenu) player.containerMenu.sendAllDataToRemote();
++        }
+ 
+         if (!io.papermc.paper.configuration.GlobalConfiguration.get().unsupportedSettings.updateEquipmentOnPlayerActions) {
+             return;
+@@ -2059,6 +2115,61 @@ public abstract class Player extends Avatar implements ContainerUser {
+     }
+     // Paper end - Force update attributes.
+ 
++    // BTCCore start - Scissors-ASP efac43ca5e: recover hidden equipment and remove its effects automatically
++    @Override
++    public boolean canUseSlot(final EquipmentSlot slot) {
++        return dev.btc.core.security.item.UnsafeEquipment.isPlayerSlot(slot);
++    }
++
++    private boolean repairUnsafeEquipment() {
++        boolean repaired = this.equipmentRecoveryPending;
++        this.equipmentRecoveryPending = false;
++        if (repaired) {
++            this.refreshRecoveredEquipmentEffects = true;
++            this.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
++        }
++        for (java.util.Iterator<ItemStack> pending = this.recoveredEquipment.iterator(); pending.hasNext();) {
++            ItemStack item = pending.next();
++            while (!item.isEmpty()) {
++                int slot = this.inventory.getSlotWithRemainingSpace(item);
++                if (slot == Inventory.NOT_FOUND_INDEX) slot = this.inventory.getFreeSlot();
++                if (slot == Inventory.NOT_FOUND_INDEX) break;
++                ItemStack existing = this.inventory.getItem(slot);
++                int room = Math.min(item.getMaxStackSize(), this.inventory.getMaxStackSize()) - existing.getCount();
++                int count = Math.min(room, item.getCount());
++                if (count <= 0) break;
++                if (existing.isEmpty()) this.inventory.setItem(slot, item.split(count));
++                else { existing.grow(count); item.shrink(count); }
++                this.inventory.setChanged();
++                repaired = true;
++            }
++            if (item.isEmpty()) pending.remove();
++        }
++        return repaired;
++    }
++
++    void recoverUnsupportedEquipment(final EquipmentSlot slot, final ItemStack item) {
++        this.stopLocationBasedEffects(item, slot, this.getAttributes());
++        if (this.recoveredEquipment.size() < MAX_RECOVERED_EQUIPMENT) {
++            this.recoveredEquipment.add(ItemStack.sanitizeUnsafeData(item).copy());
++        } else {
++            dev.btc.core.security.item.UnsafeEquipment.warn("Discarded excess unsupported player equipment for " + this.getUUID());
++        }
++        this.equipmentRecoveryPending = true;
++        com.mojang.logging.LogUtils.getLogger().warn("Recovered unsupported {} equipment for player {} ({}); removed its attribute and enchantment effects", slot.getSerializedName(), this.getGameProfile().name(), this.getUUID());
++    }
++
++    boolean isLoadingEquipment() {
++        return this.loadingEquipment;
++    }
++
++    protected void restoreRecoveredEquipment(final Player oldPlayer) {
++        if (oldPlayer == this) return;
++        this.recoveredEquipment.addAll(oldPlayer.recoveredEquipment);
++        oldPlayer.recoveredEquipment.clear();
++    }
++    // BTCCore end - recover hidden equipment and remove its effects automatically
++
+     public void resetOnlyAttackStrengthTicker() {
+         this.attackStrengthTicker = 0;
+     }
+diff --git a/net/minecraft/world/entity/player/PlayerEquipment.java b/net/minecraft/world/entity/player/PlayerEquipment.java
+index e59787c1698e96df98ef4cf98d62b4a67c4e95dc..f96164685b662376b5063d89e92e583d3a3e7c46 100644
+--- a/net/minecraft/world/entity/player/PlayerEquipment.java
++++ b/net/minecraft/world/entity/player/PlayerEquipment.java
+@@ -13,9 +13,28 @@ public class PlayerEquipment extends EntityEquipment {
+ 
+     @Override
+     public ItemStack set(final EquipmentSlot slot, final ItemStack itemStack) {
++        // BTCCore - Scissors-ASP efac43ca5e: commands, plugins, and vanilla equipment changes share this storage boundary.
++        if (!dev.btc.core.security.item.UnsafeEquipment.isPlayerSlot(slot) && !itemStack.isEmpty()) {
++            dev.btc.core.security.item.UnsafeEquipment.warn("Refused unsupported player equipment slot " + slot.getSerializedName() + " for " + this.player.getUUID());
++            return this.get(slot);
++        }
+         return slot == EquipmentSlot.MAINHAND ? this.player.getInventory().setSelectedItem(itemStack) : super.set(slot, itemStack);
+     }
+ 
++    @Override
++    public void setAll(final EntityEquipment equipment) {
++        if (equipment == this) return;
++        super.clear();
++        for (EquipmentSlot slot : EquipmentSlot.VALUES) {
++            ItemStack item = equipment.get(slot);
++            if (this.player.isLoadingEquipment() && !dev.btc.core.security.item.UnsafeEquipment.isPlayerSlot(slot) && !item.isEmpty()) {
++                this.player.recoverUnsupportedEquipment(slot, item);
++            } else {
++                this.set(slot, item);
++            }
++        }
++    }
++
+     @Override
+     public ItemStack get(final EquipmentSlot slot) {
+         return slot == EquipmentSlot.MAINHAND ? this.player.getInventory().getSelectedItem() : super.get(slot);
+diff --git a/net/minecraft/world/item/component/ItemAttributeModifiers.java b/net/minecraft/world/item/component/ItemAttributeModifiers.java
+index 491f34acb2a145efb8d33119762a44b43a863c6c..1b2d3b87ad850e10d53a46017a79bfd01befa112 100644
+--- a/net/minecraft/world/item/component/ItemAttributeModifiers.java
++++ b/net/minecraft/world/item/component/ItemAttributeModifiers.java
+@@ -34,6 +34,14 @@ import org.apache.commons.lang3.function.TriConsumer;
+ import org.jspecify.annotations.Nullable;
+ 
+ public record ItemAttributeModifiers(List<ItemAttributeModifiers.Entry> modifiers) {
++    // BTCCore - Scissors-ASP efac43ca5e: codecs, builders, and APIs all construct this immutable component.
++    public ItemAttributeModifiers {
++        var finite = modifiers.stream().filter(entry -> Double.isFinite(entry.modifier().amount())).toList();
++        if (finite.size() != modifiers.size()) {
++            dev.btc.core.security.item.UnsafeEquipment.removed("Removed " + (modifiers.size() - finite.size()) + " non-finite item attribute modifiers");
++        }
++        modifiers = finite;
++    }
+     public static final ItemAttributeModifiers EMPTY = new ItemAttributeModifiers(List.of());
+     public static final Codec<ItemAttributeModifiers> CODEC = ItemAttributeModifiers.Entry.CODEC
+         .listOf()
+diff --git a/net/minecraft/world/item/equipment/Equippable.java b/net/minecraft/world/item/equipment/Equippable.java
+index b0c7b15632bf08808fb9d943f7b3462400f89f56..568656bfa259db534bbe71bc44ecfd069a45048a 100644
+--- a/net/minecraft/world/item/equipment/Equippable.java
++++ b/net/minecraft/world/item/equipment/Equippable.java
+@@ -44,7 +44,15 @@ public record Equippable(
+     boolean canBeSheared,
+     Holder<SoundEvent> shearingSound
+ ) {
+-    public static final Codec<Equippable> CODEC = RecordCodecBuilder.create(
++    // BTCCore - Scissors-ASP efac43ca5e: enforce the overlay invariant for every codec, builder, and API caller.
++    public Equippable {
++        if (cameraOverlay.isPresent() && !dev.btc.core.security.item.UnsafeEquipment.isSafeOverlay(slot, cameraOverlay.get())) {
++            dev.btc.core.security.item.UnsafeEquipment.removed("Removed unaudited camera overlay " + cameraOverlay.get() + " from slot " + slot.getSerializedName());
++            cameraOverlay = Optional.empty();
++        }
++    }
++
++    public static final Codec<Equippable> CODEC = RecordCodecBuilder.<Equippable>create(
+         i -> i.group(
+                 EquipmentSlot.CODEC.fieldOf("slot").forGetter(Equippable::slot),
+                 SoundEvent.CODEC.optionalFieldOf("equip_sound", SoundEvents.ARMOR_EQUIP_GENERIC).forGetter(Equippable::equipSound),
+@@ -61,7 +69,7 @@ public record Equippable(
+                     .forGetter(Equippable::shearingSound)
+             )
+             .apply(i, Equippable::new)
+-    );
++    ).xmap(dev.btc.core.security.item.UnsafeEquipment::restrictPlayerTargets, dev.btc.core.security.item.UnsafeEquipment::restrictPlayerTargets); // BTCCore - Scissors-ASP efac43ca5e: persistent output also reaches clients
+     public static final StreamCodec<RegistryFriendlyByteBuf, Equippable> STREAM_CODEC = StreamCodec.composite(
+         EquipmentSlot.STREAM_CODEC,
+         Equippable::slot,
+@@ -86,7 +94,7 @@ public record Equippable(
+         SoundEvent.STREAM_CODEC,
+         Equippable::shearingSound,
+         Equippable::new
+-    );
++    ).map(dev.btc.core.security.item.UnsafeEquipment::restrictPlayerTargets, dev.btc.core.security.item.UnsafeEquipment::restrictPlayerTargets); // BTCCore - Scissors-ASP efac43ca5e: give clients the same slot restriction
+ 
+     public static Equippable llamaSwag(final DyeColor color) {
+         return builder(EquipmentSlot.BODY)
+@@ -187,6 +195,7 @@ public record Equippable(
+     }
+ 
+     public boolean canBeEquippedBy(final Holder<EntityType<?>> type) {
++        if (type.value() == EntityTypes.PLAYER && !dev.btc.core.security.item.UnsafeEquipment.isPlayerSlot(this.slot)) return false; // BTCCore - Scissors-ASP efac43ca5e: animal slots are not player equipment
+         return this.allowedEntities.isEmpty() || this.allowedEntities.get().contains(type);
+     }
+ 
