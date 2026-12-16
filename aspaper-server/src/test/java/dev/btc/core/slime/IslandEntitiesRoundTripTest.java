@@ -1,0 +1,600 @@
+package dev.btc.core.slime;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.withSettings;
+import static org.mockito.Mockito.when;
+
+import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.ChunkEntitySlices;
+import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager;
+import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler;
+import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
+import com.infernalsuite.asp.SlimeNMSBridgeImpl;
+import com.infernalsuite.asp.api.world.SlimeWorld;
+import com.infernalsuite.asp.api.world.properties.SlimeProperties;
+import com.infernalsuite.asp.api.world.properties.SlimePropertyMap;
+import com.infernalsuite.asp.level.SlimeBootstrap;
+import com.infernalsuite.asp.level.SlimeInMemoryWorld;
+import com.infernalsuite.asp.level.SlimeLevelInstance;
+import com.infernalsuite.asp.level.chunk.NMSSlimeChunk;
+import com.infernalsuite.asp.level.chunk.SlimeChunkLevel;
+import com.infernalsuite.asp.level.moonrise.SlimeEntityDataLoader;
+import com.infernalsuite.asp.serialization.slime.SlimeSerializer;
+import com.mojang.datafixers.util.Either;
+import io.papermc.paper.configuration.ConfigurationPart;
+import io.papermc.paper.configuration.WorldConfiguration;
+import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.server.level.FullChunkStatus;
+import net.minecraft.server.level.ServerChunkCache;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Leashable;
+import net.minecraft.world.entity.animal.cow.Cow;
+import net.minecraft.world.entity.animal.equine.Donkey;
+import net.minecraft.world.entity.animal.equine.Horse;
+import net.minecraft.world.entity.animal.pig.Pig;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.decoration.ItemFrame;
+import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
+import net.minecraft.world.entity.monster.zombie.Zombie;
+import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.entity.npc.villager.VillagerData;
+import net.minecraft.world.entity.npc.villager.VillagerProfession;
+import net.minecraft.world.entity.npc.villager.VillagerType;
+import net.minecraft.world.flag.FeatureFlags;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.trading.ItemCost;
+import net.minecraft.world.item.trading.MerchantOffer;
+import net.minecraft.world.item.trading.MerchantOffers;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.storage.TagValueOutput;
+import org.bukkit.NamespacedKey;
+import org.bukkit.craftbukkit.CraftWorld;
+import org.bukkit.craftbukkit.entity.CraftEntity;
+import org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockedStatic;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * 6.1 - the mobs of an island survive what a Slime world does to them: the chunk is unloaded and loaded again, the
+ * whole world is written to its file and read back. A player never loses a mob of their island.
+ *
+ * <p>Level of integration. The Slime half is the real code: {@link SlimeInMemoryWorld#unload} and
+ * {@link SlimeInMemoryWorld#getSerializableCopy} (so {@code NMSSlimeChunk#getEntities} and
+ * {@code PartiallySerializedSlimeChunk#of}), {@link SlimeSerializer} and the v13 reader, then
+ * {@link SlimeEntityDataLoader#readData} and {@code ChunkEntitySlices#readEntities}. The Minecraft half is real too:
+ * entities are real {@code Horse}, {@code Villager}, {@code ItemFrame}... saved by {@code Entity#save} and loaded by
+ * {@code EntityType#loadEntitiesRecursive}, with the full vanilla registries. What is not real: the level (a Mockito
+ * mock; a ServerLevel cannot be built without a server), the chunk (a mocked {@code SlimeChunkLevel} with no block
+ * section), the chunk holder that hands out the entity slices, and {@code CraftEntity} (a mock that keeps the real
+ * PDC code, {@code CraftEntity.getEntity} needs a CraftServer). So the entity lookup, ticking and the loader's disk
+ * threads are not exercised: a leash is checked as what is saved (the delayed holder), not as a tied animal.
+ */
+class IslandEntitiesRoundTripTest {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(IslandEntitiesRoundTripTest.class);
+
+    private static final int CHUNK_X = 3;
+    private static final int CHUNK_Z = -2;
+    private static final BlockPos POST = new BlockPos(CHUNK_X * 16 + 4, 65, CHUNK_Z * 16 + 5);
+    private static final long RESTOCK_TIME = 123_456L;
+
+    private static RegistryAccess registries;
+
+    private MockedStatic<CraftEntity> craftEntities;
+
+    @BeforeAll
+    static void bootstrapRegistries() {
+        // The registries of a running server: damage types, enchantments and biomes are data-driven.
+        org.bukkit.support.RegistryHelper.setup(FeatureFlags.VANILLA_SET);
+        registries = org.bukkit.support.RegistryHelper.registryAccess();
+    }
+
+    @BeforeEach
+    void stubCraftEntities() {
+        craftEntities = mockStatic(CraftEntity.class);
+        craftEntities.when(() -> CraftEntity.getEntity(any(), any(Entity.class)))
+            .thenAnswer(call -> craftEntity(call.getArgument(1)));
+    }
+
+    @AfterEach
+    void releaseCraftEntities() {
+        craftEntities.close();
+    }
+
+    // ------------------------------------------------------------------ the tests
+
+    @Test
+    void the_mobs_of_an_island_survive_the_unload_and_the_reload_of_their_chunk() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+
+        island.unload(); // the chunk leaves memory: SlimeInMemoryWorld#unload keeps its entities in the chunk storage
+        List<Entity> reloaded = island.load(island.level);
+
+        assertSurvived(scene, reloaded);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"never", "aggressive"})
+    void the_mobs_of_an_island_survive_the_save_of_the_world_and_its_reading_back(String pruning) throws Exception {
+        SlimePropertyMap properties = new SlimePropertyMap();
+        properties.setValue(SlimeProperties.CHUNK_PRUNING, pruning);
+        Island island = new Island("island", properties);
+        Scene scene = island.populate();
+
+        island.unload();
+        Island reread = island.writeAndReadBack("island");
+        List<Entity> reloaded = reread.load(reread.level);
+
+        assertSurvived(scene, reloaded);
+    }
+
+    @Test
+    void the_mobs_of_a_chunk_still_loaded_when_the_world_is_saved_survive_the_save_and_the_reading_back() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+
+        island.promote(); // the chunk stays loaded: the save reads the live entities, not a stored copy
+        Island reread = island.writeAndReadBack("island");
+        List<Entity> reloaded = reread.load(reread.level);
+
+        assertSurvived(scene, reloaded);
+    }
+
+    // ------------------------------------------------------------------ what survives
+
+    private static void assertSurvived(Scene scene, List<Entity> reloaded) throws Exception {
+        assertEquals(scene.saved().size(), reloaded.size(), "the chunk gets back as many entities as it had, passengers included");
+
+        Map<UUID, Entity> byUuid = new HashMap<>();
+        for (Entity entity : reloaded) {
+            assertTrue(byUuid.put(entity.getUUID(), entity) == null, "no UUID is given twice: " + entity.getUUID());
+        }
+        Set<UUID> expected = new HashSet<>();
+        for (Entity entity : scene.saved()) {
+            expected.add(entity.getUUID());
+        }
+        assertEquals(expected, byUuid.keySet(), "the same UUIDs");
+        for (Entity before : scene.saved()) {
+            Entity after = byUuid.get(before.getUUID());
+            assertEquals(before.getType(), after.getType(), "same type for " + before.getUUID());
+        }
+
+        // The rider is still on its horse.
+        Entity horse = byUuid.get(scene.horse().getUUID());
+        Entity rider = byUuid.get(scene.rider().getUUID());
+        assertSame(horse, rider.getVehicle(), "the passenger is still mounted");
+        assertEquals(List.of(rider), horse.getPassengers(), "the horse carries its one passenger");
+        assertTrue(ItemStack.matches(new ItemStack(Items.SADDLE), ((Horse) horse).getItemBySlot(EquipmentSlot.SADDLE)), "the saddle");
+
+        // The leashes: to a fence post (a block position, the post itself is not saved) and to another entity (its UUID).
+        assertEquals(Either.right(POST), ((Leashable) byUuid.get(scene.cowOnPost().getUUID())).getLeashData().delayedLeashInfo,
+            "the cow is still tied to the post");
+        assertEquals(Either.left(scene.villager().getUUID()), ((Leashable) byUuid.get(scene.donkeyOnVillager().getUUID())).getLeashData().delayedLeashInfo,
+            "the donkey is still tied to the villager");
+
+        // The item frame and its item.
+        ItemFrame frame = (ItemFrame) byUuid.get(scene.frame().getUUID());
+        assertTrue(ItemStack.matches(scene.frame().getItem(), frame.getItem()), "the item of the frame: " + frame.getItem());
+        assertEquals(scene.frame().getDirection(), frame.getDirection(), "the frame faces the same way");
+        assertEquals(scene.frame().getPos(), frame.getPos(), "the frame hangs at the same block");
+        assertEquals(scene.frame().getRotation(), frame.getRotation(), "the item is turned the same way");
+
+        // The armor stand and what it wears.
+        ArmorStand stand = (ArmorStand) byUuid.get(scene.stand().getUUID());
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            assertTrue(ItemStack.matches(scene.stand().getItemBySlot(slot), stand.getItemBySlot(slot)), "the armor stand wears the same in " + slot);
+        }
+        assertEquals(scene.stand().showArms(), stand.showArms(), "arms");
+
+        // The villager: profession, trades, experience.
+        Villager villager = (Villager) byUuid.get(scene.villager().getUUID());
+        assertEquals(scene.villager().getVillagerData(), villager.getVillagerData(), "profession, type and level");
+        assertEquals(scene.villager().getVillagerXp(), villager.getVillagerXp(), "experience");
+        assertEquals(offers(scene.villager()), offers(villager), "the trades, uses included");
+        assertEquals(RESTOCK_TIME, restockTime(villager), "the last restock");
+
+        // The PDC of an entity, every primitive type, then the whole container as the NBT that is saved.
+        PersistentDataContainer pdc = byUuid.get(scene.pig().getUUID()).getBukkitEntity().getPersistentDataContainer();
+        assertPdc(pdc);
+        assertEquals(((CraftPersistentDataContainer) scene.pig().getBukkitEntity().getPersistentDataContainer()).toTagCompound(),
+            ((CraftPersistentDataContainer) pdc).toTagCompound(), "the PDC as a whole");
+
+        // Everything else: the entities come back as vanilla alone brings them back (control: the same NBT, loaded with
+        // no Slime in between). A first load of a fresh entity is not idempotent in vanilla (attributes, spawn reason),
+        // hence the control rather than a comparison with the entities before the save.
+        ListTag control = new ListTag();
+        for (Entity before : scene.saved()) {
+            if (!before.isPassenger()) control.add(nbt(before)); // a passenger is saved with its vehicle
+        }
+        CompoundTag controlChunk = new CompoundTag();
+        controlChunk.put("Entities", control);
+        ServerLevel level = (ServerLevel) reloaded.get(0).level();
+        for (Entity expectedBack : ChunkEntitySlices.readEntities(level, new ChunkPos(CHUNK_X, CHUNK_Z), controlChunk)) {
+            if (expectedBack.isPassenger()) continue;
+            assertEquals(nbt(expectedBack), nbt(byUuid.get(expectedBack.getUUID())),
+                "the entity is what a vanilla load of its own NBT gives: " + expectedBack.getType());
+        }
+
+        // A root entity that is outside the chunk it comes from is dropped by the entity lookup (ASP #82).
+        for (Entity entity : reloaded) {
+            if (entity.isPassenger()) continue;
+            assertEquals(new ChunkPos(CHUNK_X, CHUNK_Z), ChunkPos.containing(entity.blockPosition()), "still in its chunk: " + entity.getType());
+        }
+    }
+
+    private static void assertPdc(PersistentDataContainer pdc) {
+        assertEquals((byte) 7, pdc.get(key("byte"), PersistentDataType.BYTE));
+        assertEquals((short) 300, pdc.get(key("short"), PersistentDataType.SHORT));
+        assertEquals(70_000, pdc.get(key("int"), PersistentDataType.INTEGER));
+        assertEquals(5_000_000_000L, pdc.get(key("long"), PersistentDataType.LONG));
+        assertEquals(1.5F, pdc.get(key("float"), PersistentDataType.FLOAT));
+        assertEquals(Math.PI, pdc.get(key("double"), PersistentDataType.DOUBLE));
+        assertEquals("islet 7", pdc.get(key("string"), PersistentDataType.STRING));
+        assertEquals(true, pdc.get(key("boolean"), PersistentDataType.BOOLEAN));
+        assertArrayEquals(new byte[] {1, 2, 3}, pdc.get(key("bytes"), PersistentDataType.BYTE_ARRAY));
+        assertArrayEquals(new int[] {4, 5, 6}, pdc.get(key("ints"), PersistentDataType.INTEGER_ARRAY));
+        assertArrayEquals(new long[] {7L, 8L, 9L}, pdc.get(key("longs"), PersistentDataType.LONG_ARRAY));
+        assertEquals(List.of("a", "b"), pdc.get(key("strings"), PersistentDataType.LIST.strings()));
+        assertEquals(List.of(), pdc.get(key("empty"), PersistentDataType.LIST.strings()), "an empty list stays a list");
+        PersistentDataContainer nested = pdc.get(key("nested"), PersistentDataType.TAG_CONTAINER);
+        assertNotNull(nested, "the nested container");
+        assertEquals("inner", nested.get(key("inner"), PersistentDataType.STRING));
+        List<PersistentDataContainer> containers = pdc.get(key("containers"), PersistentDataType.LIST.dataContainers());
+        assertNotNull(containers, "the list of containers");
+        assertEquals(2, containers.size());
+        assertEquals(2, containers.get(1).get(key("index"), PersistentDataType.INTEGER));
+    }
+
+    // ------------------------------------------------------------------ the scene
+
+    private record Scene(List<Entity> all, List<Entity> saved, Horse horse, Zombie rider, Cow cowOnPost, Donkey donkeyOnVillager,
+                         ItemFrame frame, ArmorStand stand, Villager villager, Pig pig) {
+    }
+
+    /** A Slime world with one island chunk in it, and the level that chunk belongs to. */
+    private final class Island {
+        final SlimeLevelInstance level;
+        final SlimeInMemoryWorld world;
+        final SlimeChunkLevel chunk;
+        final ChunkEntitySlices slices;
+
+        Island(String name, SlimePropertyMap properties) throws Exception {
+            this(name, SlimeFixtures.world(properties));
+        }
+
+        Island(String name, SlimeWorld initial) throws Exception {
+            this.level = newLevel(name);
+            this.world = new SlimeInMemoryWorld(new SlimeBootstrap(initial), level);
+            when(level.getSlimeInstance()).thenReturn(world);
+            this.slices = new ChunkEntitySlices(level, CHUNK_X, CHUNK_Z, FullChunkStatus.FULL, null, -4, 19);
+            this.chunk = newChunk(level);
+            wireChunkHolder(level, slices);
+        }
+
+        Scene populate() throws Exception {
+            Scene scene = buildScene(level);
+            for (Entity entity : scene.all()) {
+                slices.entities.add(entity);
+            }
+            return scene;
+        }
+
+        /** The chunk leaves memory, the way NewChunkHolder hands it to the Slime world before it removes the entities. */
+        void unload() {
+            world.unload(chunk, slices, null);
+        }
+
+        /** The chunk becomes the live one of the world, as at the load callback of a SlimeChunkLevel. */
+        void promote() {
+            world.promoteInChunkStorage(chunk);
+        }
+
+        /** What the loader of the Slime world serves for the chunk, as entities of {@code into}. */
+        List<Entity> load(ServerLevel into) throws Exception {
+            SlimeEntityDataLoader loader = new SlimeEntityDataLoader(null, mock(ChunkTaskScheduler.class), level);
+            var data = loader.readData(CHUNK_X, CHUNK_Z);
+            CompoundTag tag = loader.finishRead(CHUNK_X, CHUNK_Z, data);
+            assertNotNull(tag, "the loader has entity data for the chunk");
+            return ChunkEntitySlices.readEntities(into, new ChunkPos(CHUNK_X, CHUNK_Z), tag);
+        }
+
+        /** The world as a save writes it, then as the next start reads it: a new level, a new world. */
+        Island writeAndReadBack(String name) throws Exception {
+            byte[] file = SlimeSerializer.serialize(world.getSerializableCopy());
+            SlimeWorld read = SlimeFixtures.read(file);
+            return new Island(name, read);
+        }
+    }
+
+    private Scene buildScene(ServerLevel level) throws Exception {
+        // A mount and its passenger.
+        Horse horse = create(EntityTypes.HORSE, level, 49.5, 64, -29.5);
+        horse.setItemSlot(EquipmentSlot.SADDLE, new ItemStack(Items.SADDLE));
+        horse.setCustomName(Component.literal("Eclair"));
+        Zombie rider = create(EntityTypes.ZOMBIE, level, 49.5, 64, -29.5);
+        rider.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
+        assertTrue(rider.startRiding(horse, true, false), "the zombie rides the horse");
+
+        // A cow tied to a fence post, a donkey tied to the villager.
+        LeashFenceKnotEntity knot = new LeashFenceKnotEntity(level, POST);
+        Cow cow = create(EntityTypes.COW, level, 52.5, 64, -26.5);
+        cow.setLeashedTo(knot, false);
+        assertSame(knot, cow.getLeashData().leashHolder, "the cow is tied");
+
+        // A villager with a trade list, experience and a restock time.
+        Villager villager = create(EntityTypes.VILLAGER, level, 55.5, 64, -22.5);
+        villager.setVillagerData(new VillagerData(BuiltInRegistries.VILLAGER_TYPE.getOrThrow(VillagerType.PLAINS),
+            BuiltInRegistries.VILLAGER_PROFESSION.getOrThrow(VillagerProfession.FARMER), 3));
+        villager.setVillagerDataFinalized(true);
+        villager.setVillagerXp(75);
+        MerchantOffers offers = new MerchantOffers();
+        MerchantOffer wheat = new MerchantOffer(new ItemCost(Items.WHEAT, 20), new ItemStack(Items.EMERALD), 16, 2, 0.05F);
+        wheat.increaseUses();
+        offers.add(wheat);
+        offers.add(new MerchantOffer(new ItemCost(Items.EMERALD, 1), Optional.of(new ItemCost(Items.WHEAT, 5)), new ItemStack(Items.BREAD, 6),
+            4, 12, 5, 0.05F, 0, false, null));
+        villager.setOffers(offers);
+        setField(Villager.class, villager, "lastRestockGameTime", RESTOCK_TIME);
+        Donkey donkey = create(EntityTypes.DONKEY, level, 56.5, 64, -21.5);
+        donkey.setLeashedTo(villager, false);
+        assertSame(villager, donkey.getLeashData().leashHolder, "the donkey is tied");
+
+        // An item frame holding an item with data, an armor stand dressed up.
+        ItemFrame frame = new ItemFrame(level, new BlockPos(CHUNK_X * 16 + 8, 66, CHUNK_Z * 16 + 3), Direction.NORTH);
+        ItemStack framed = new ItemStack(Items.DIAMOND_SWORD);
+        framed.set(DataComponents.CUSTOM_NAME, Component.literal("Epee de l'ile"));
+        CompoundTag custom = new CompoundTag();
+        custom.putString("btc", "island sword");
+        framed.set(DataComponents.CUSTOM_DATA, CustomData.of(custom));
+        frame.setItem(framed, false);
+        frame.setRotation(3);
+        ArmorStand stand = new ArmorStand(level, CHUNK_X * 16 + 10.5, 64, CHUNK_Z * 16 + 10.5);
+        stand.setShowArms(true);
+        stand.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.DIAMOND_HELMET));
+        stand.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        stand.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.TRIDENT));
+
+        // A pig that carries the PDC of a plugin: every primitive type, a nested container, lists.
+        Pig pig = create(EntityTypes.PIG, level, 58.5, 64, -19.5);
+        fillPdc(pig.getBukkitEntity().getPersistentDataContainer());
+
+        List<Entity> all = List.of(horse, rider, knot, cow, villager, donkey, frame, stand, pig);
+        List<Entity> saved = all.stream().filter(entity -> entity != knot).toList(); // a fence knot is never saved: it is made again
+        return new Scene(all, saved, horse, rider, cow, donkey, frame, stand, villager, pig);
+    }
+
+    private static void fillPdc(PersistentDataContainer pdc) {
+        pdc.set(key("byte"), PersistentDataType.BYTE, (byte) 7);
+        pdc.set(key("short"), PersistentDataType.SHORT, (short) 300);
+        pdc.set(key("int"), PersistentDataType.INTEGER, 70_000);
+        pdc.set(key("long"), PersistentDataType.LONG, 5_000_000_000L);
+        pdc.set(key("float"), PersistentDataType.FLOAT, 1.5F);
+        pdc.set(key("double"), PersistentDataType.DOUBLE, Math.PI);
+        pdc.set(key("string"), PersistentDataType.STRING, "islet 7");
+        pdc.set(key("boolean"), PersistentDataType.BOOLEAN, true);
+        pdc.set(key("bytes"), PersistentDataType.BYTE_ARRAY, new byte[] {1, 2, 3});
+        pdc.set(key("ints"), PersistentDataType.INTEGER_ARRAY, new int[] {4, 5, 6});
+        pdc.set(key("longs"), PersistentDataType.LONG_ARRAY, new long[] {7L, 8L, 9L});
+        pdc.set(key("strings"), PersistentDataType.LIST.strings(), List.of("a", "b"));
+        pdc.set(key("empty"), PersistentDataType.LIST.strings(), List.of());
+        PersistentDataContainer nested = pdc.getAdapterContext().newPersistentDataContainer();
+        nested.set(key("inner"), PersistentDataType.STRING, "inner");
+        pdc.set(key("nested"), PersistentDataType.TAG_CONTAINER, nested);
+        List<PersistentDataContainer> containers = new ArrayList<>();
+        for (int index = 1; index <= 2; index++) {
+            PersistentDataContainer element = pdc.getAdapterContext().newPersistentDataContainer();
+            element.set(key("index"), PersistentDataType.INTEGER, index);
+            containers.add(element);
+        }
+        pdc.set(key("containers"), PersistentDataType.LIST.dataContainers(), containers);
+    }
+
+    private static NamespacedKey key(String name) {
+        return new NamespacedKey("btc", name);
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private static <T extends Entity> T create(EntityType<T> type, ServerLevel level, double x, double y, double z) {
+        T entity = type.create(level, EntitySpawnReason.LOAD);
+        assertNotNull(entity, "an entity of type " + type + " is created");
+        entity.setPos(x, y, z);
+        return entity;
+    }
+
+    private static CompoundTag nbt(Entity entity) {
+        try (ProblemReporter.ScopedCollector reporter = new ProblemReporter.ScopedCollector(LOGGER)) {
+            TagValueOutput output = TagValueOutput.createWithContext(reporter, entity.registryAccess());
+            assertTrue(entity.save(output), "the entity is saved: " + entity.getType());
+            return output.buildResult();
+        }
+    }
+
+    private static CompoundTag offers(Villager villager) {
+        return (CompoundTag) MerchantOffers.CODEC.encodeStart(RegistryOps.create(NbtOps.INSTANCE, registries), villager.getOffers()).getOrThrow();
+    }
+
+    private static long restockTime(Villager villager) throws ReflectiveOperationException {
+        Field field = Villager.class.getDeclaredField("lastRestockGameTime");
+        field.setAccessible(true);
+        return field.getLong(villager);
+    }
+
+    /** What a CraftEntity is to the entity code here: its PDC, saved as BukkitValues and read back. The rest is not needed. */
+    private static CraftEntity craftEntity(Entity entity) {
+        try {
+            // The Craft class CraftEntity#getEntity would pick, found by name from the most specific class up: CraftHorse for a Horse...
+            Class<?> craftType = CraftEntity.class;
+            search:
+            for (Class<?> type = entity.getClass(); type != null; type = type.getSuperclass()) {
+                try {
+                    Class<?> candidate = Class.forName("org.bukkit.craftbukkit.entity.Craft" + type.getSimpleName());
+                    if (CraftEntity.class.isAssignableFrom(candidate)) {
+                        craftType = candidate;
+                        break search;
+                    }
+                } catch (ClassNotFoundException notThisOne) {
+                    // try the parent class
+                }
+            }
+            CraftEntity craft = (CraftEntity) mock(craftType, withSettings().defaultAnswer(CALLS_REAL_METHODS));
+            setField(CraftEntity.class, craft, "persistentDataContainer", new CraftPersistentDataContainer(SlimeNMSBridgeImpl.PERSISTENT_DATA_TYPE_REGISTRY));
+            setField(CraftEntity.class, craft, "entity", entity);
+            return craft;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void setField(Class<?> owner, Object target, String name, Object value) throws ReflectiveOperationException {
+        Class<?> type = owner;
+        while (true) {
+            try {
+                Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                field.set(target, value);
+                return;
+            } catch (NoSuchFieldException notHere) {
+                type = type.getSuperclass(); // the field of a parent class: ChunkAccess for a chunk
+                if (type == null) throw notHere;
+            }
+        }
+    }
+
+    /** A level that holds what the entity code and the Slime world read from it. */
+    private SlimeLevelInstance newLevel(String name) throws Exception {
+        SlimeLevelInstance level = mock(SlimeLevelInstance.class);
+        AtomicInteger ids = new AtomicInteger();
+        when(level.getNextEntityId()).thenAnswer(call -> ids.incrementAndGet());
+        when(level.registryAccess()).thenReturn(registries);
+        when(level.getRandom()).thenReturn(RandomSource.create());
+        when(level.enabledFeatures()).thenReturn(FeatureFlags.VANILLA_SET);
+        when(level.getDifficulty()).thenReturn(Difficulty.NORMAL);
+        when(level.getMinecraftWorld()).thenReturn(level);
+        when(level.getServer()).thenReturn(mock(net.minecraft.server.MinecraftServer.class, org.mockito.Mockito.RETURNS_DEEP_STUBS));
+        // A villager asks its schedule for the activity at its position when it is made.
+        net.minecraft.world.attribute.EnvironmentAttributeSystem attributes = mock(net.minecraft.world.attribute.EnvironmentAttributeSystem.class);
+        when(attributes.getValue(any(net.minecraft.world.attribute.EnvironmentAttribute.class), any(net.minecraft.world.phys.Vec3.class)))
+            .thenAnswer(call -> net.minecraft.world.entity.schedule.Activity.IDLE);
+        when(level.environmentAttributes()).thenReturn(attributes);
+        CraftWorld world = mock(CraftWorld.class);
+        when(world.getUID()).thenReturn(UUID.nameUUIDFromBytes(name.getBytes()));
+        when(level.getWorld()).thenReturn(world);
+        when(level.paperConfig()).thenReturn(configPart(WorldConfiguration.class));
+        ServerChunkCache source = mock(ServerChunkCache.class);
+        when(source.getLightEngine()).thenReturn(mock(net.minecraft.server.level.ThreadedLevelLightEngine.class));
+        when(level.getChunkSource()).thenReturn(source);
+
+        io.papermc.paper.world.saveddata.PaperLevelOverrides data = mock(io.papermc.paper.world.saveddata.PaperLevelOverrides.class);
+        when(data.getLevelName()).thenReturn(name);
+        org.spigotmc.SpigotWorldConfig spigot = mock(org.spigotmc.SpigotWorldConfig.class);
+        spigot.hangingTickFrequency = 100; // hanging entities take their first check from it, as a modulus
+        setField(net.minecraft.world.level.Level.class, level, "spigotConfig", spigot);
+        setField(ServerLevel.class, level, "serverLevelData", data);
+        setField(ServerLevel.class, level, "persistentDataContainer", new CraftPersistentDataContainer(SlimeNMSBridgeImpl.PERSISTENT_DATA_TYPE_REGISTRY));
+        return level;
+    }
+
+    /** The Paper config of a world, with every section there and every map empty: what entities read at creation and load. */
+    private static <T> T configPart(Class<T> type) throws ReflectiveOperationException {
+        T part = mock(type);
+        for (Field field : type.getFields()) {
+            if (Modifier.isStatic(field.getModifiers())) continue;
+            Class<?> fieldType = field.getType();
+            Object value = null;
+            if (ConfigurationPart.class.isAssignableFrom(fieldType)) value = configPart(fieldType);
+            else if (fieldType == it.unimi.dsi.fastutil.objects.Reference2ObjectMap.class) value = new Reference2ObjectOpenHashMap<>();
+            else if (fieldType == it.unimi.dsi.fastutil.objects.Reference2IntMap.class) value = new Reference2IntOpenHashMap<>();
+            else if (field.getName().equals("doorBreakingDifficulty")) value = new java.util.IdentityHashMap<>(Map.of(EntityTypes.ZOMBIE, List.of(Difficulty.HARD))); // read by the Zombie constructor
+            else if (fieldType == Map.class) value = new HashMap<>();
+            else if (fieldType == List.class) value = new ArrayList<>();
+            else if (fieldType == Set.class) value = new HashSet<>();
+            if (value != null) {
+                field.setAccessible(true);
+                field.set(part, value);
+            }
+        }
+        return part;
+    }
+
+    /** The chunk of the island: no block, it is the entities that matter here. */
+    private static SlimeChunkLevel newChunk(SlimeLevelInstance level) throws Exception {
+        SlimeChunkLevel chunk = mock(SlimeChunkLevel.class);
+        setField(net.minecraft.world.level.chunk.ChunkAccess.class, chunk, "locX", CHUNK_X);
+        setField(net.minecraft.world.level.chunk.ChunkAccess.class, chunk, "locZ", CHUNK_Z);
+        setField(LevelChunk.class, chunk, "level", level);
+        setField(net.minecraft.world.level.chunk.ChunkAccess.class, chunk, "persistentDataContainer",
+            new org.bukkit.craftbukkit.persistence.DirtyCraftPersistentDataContainer(SlimeNMSBridgeImpl.PERSISTENT_DATA_TYPE_REGISTRY));
+        setField(net.minecraft.world.level.chunk.ChunkAccess.class, chunk, "heightmaps", new HashMap<>());
+        setField(LevelChunk.class, chunk, "blockEntities", new HashMap<>());
+        when(chunk.getPos()).thenReturn(new ChunkPos(CHUNK_X, CHUNK_Z));
+        when(chunk.getLevel()).thenReturn(level);
+        when(chunk.getSectionsCount()).thenReturn(0);
+        when(chunk.getSections()).thenReturn(new LevelChunkSection[0]);
+        // The chunk of the world storage is a view of this one, created when the chunk loads.
+        when(chunk.getNmsSlimeChunk()).thenReturn(new NMSSlimeChunk(chunk, null));
+        return chunk;
+    }
+
+    /** The holder of the chunk hands out the entity slices, as NewChunkHolder does for NmsUtil#getChunkHolder. */
+    private static void wireChunkHolder(SlimeLevelInstance level, ChunkEntitySlices slices) throws ReflectiveOperationException {
+        NewChunkHolder holder = mock(NewChunkHolder.class);
+        when(holder.getEntityChunk()).thenReturn(slices);
+        ChunkHolderManager manager = mock(ChunkHolderManager.class);
+        when(manager.getChunkHolder(CHUNK_X, CHUNK_Z)).thenReturn(holder);
+        ChunkTaskScheduler scheduler = mock(ChunkTaskScheduler.class);
+        setField(ChunkTaskScheduler.class, scheduler, "chunkHolderManager", manager);
+        when(level.moonrise$getChunkTaskScheduler()).thenReturn(scheduler);
+    }
+}
