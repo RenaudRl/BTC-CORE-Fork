@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 04:16:26 +0100
+Subject: [PATCH] BTC-CORE hooks: advancements are saved before the resources
+ reload
+
+Ported from PaperMC/Paper#14546, merge 7996df60fb97528cfc4ead66e5798306c4208019, KioProject (KioProject123), GPL-3.0-only: PlayerList#reloadAdvancementData saves each player's advancements before reloading them (RecipeManager reaches it without /reload's own save), and the save loop of MinecraftServer#reloadResources goes. Bug fix, no key.
+
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 2faaa7c14f85465bbe6789a0f84b00eab8f60afa..6ddb0a798cdc2932014555a66dc03717fe0eb6ac 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -2329,12 +2329,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+                 this.resources.managers.updateComponentsAndStaticRegistryTags();
+                 this.resources.managers.getRecipeManager().finalizeRecipeLoading(this.worldData.enabledFeatures());
+                 if (Thread.currentThread() != this.serverThread) return; // Paper
+-                // Paper start - we don't need to save everything, just advancements
+-                // this.getPlayerList().saveAll();
+-                for (final ServerPlayer player : this.getPlayerList().getPlayers()) {
+-                    player.getAdvancements().save();
+-                }
+-                // Paper end - we don't need to save everything, just advancements
++                // this.getPlayerList().saveAll() // Paper - we don't need to save everything: only the advancements need to be saved before the reload, and reloadResources() now saves them when it reloads the advancements
+                 this.getPlayerList().reloadResources();
+                 this.functionManager.replaceLibrary(this.resources.managers.getFunctionLibrary());
+                 this.structureTemplateManager.onResourceManagerReload(this.resources.resourceManager);
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index c4bb7eb6a3b19d9b07793648fc5513f57707b5b6..67fa5102ae5f779898112054a9717e76de7678ba 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -1303,6 +1303,7 @@ public abstract class PlayerList {
+         //     playerAdvancements.reload(this.server.getAdvancements());
+         // }
+         for (ServerPlayer player : this.players) {
++            player.getAdvancements().save(); // Paper - save before reloading, so progress gained since the last save is not lost
+             player.getAdvancements().reload(this.server.getAdvancements());
+             player.getAdvancements().flushDirty(player, false); // CraftBukkit - trigger immediate flush of advancements
+         }
