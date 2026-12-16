@@ -9,8 +9,13 @@ import com.infernalsuite.asp.api.world.SlimeWorld;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 
-import java.util.ArrayList;
+import net.kyori.adventure.nbt.CompoundBinaryTag;
+
 import java.util.Collection;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class SkeletonCloning {
@@ -52,6 +57,12 @@ public class SkeletonCloning {
 
     private static Long2ObjectMap<SlimeChunk> cloneChunkStorage(Collection<SlimeChunk> slimeChunkMap) {
         Long2ObjectMap<SlimeChunk> cloned = new Long2ObjectOpenHashMap<>();
+        // BTC-CORE (6.6): a clone has entities of its own. Asked once per chunk (a partially serialized chunk converts them on each call).
+        Map<SlimeChunk, List<CompoundBinaryTag>> entitiesOf = new IdentityHashMap<>();
+        for (SlimeChunk chunk : slimeChunkMap) {
+            entitiesOf.put(chunk, chunk.getEntities());
+        }
+        Map<UUID, UUID> newUuids = CloneEntityUuids.newUuids(entitiesOf.values());
         for (SlimeChunk chunk : slimeChunkMap) {
             long pos = Util.chunkPosition(chunk.getX(), chunk.getZ());
 
@@ -82,8 +93,8 @@ public class SkeletonCloning {
                             chunk.getZ(),
                             copied,
                             chunk.getHeightMaps(), //No need to copy heightmaps since adventure nbt is immutable
-                            new ArrayList<>(chunk.getTileEntities()), //No need to copy contents since adventure nbt is immutable
-                            new ArrayList<>(chunk.getEntities()), //No need to copy contents since adventure nbt is immutable
+                            CloneEntityUuids.rewriteAll(chunk.getTileEntities(), newUuids), //No need to copy contents since adventure nbt is immutable
+                            CloneEntityUuids.rewriteAll(entitiesOf.get(chunk), newUuids), //Same, but with the UUIDs of the clone's own entities
                             new ConcurrentHashMap<>(chunk.getExtraData()),
                             null,
                             chunk.getPoiChunkSections(),
