@@ -1,0 +1,170 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 12:18:03 +0100
+Subject: [PATCH] BTC-CORE hooks: a shared carrier is not lost: a bundle
+ refuses what takes it over the budget, a shulker box over it drops its
+ content, a removed carrier is quarantined (7.12)
+
+
+diff --git a/net/minecraft/core/component/DataComponentPatch.java b/net/minecraft/core/component/DataComponentPatch.java
+index 2ec9efc07d1ebcfd296dde33a2b2080c1a08e97d..f12a2455830cfa3f97feb41ec98c4d3f257928c8 100644
+--- a/net/minecraft/core/component/DataComponentPatch.java
++++ b/net/minecraft/core/component/DataComponentPatch.java
+@@ -274,6 +274,7 @@ public final class DataComponentPatch {
+         T result = input;
+         java.util.List<Weighted<String>> weighted = new java.util.ArrayList<>();
+         java.util.List<Weighted<String>> carriers = new java.util.ArrayList<>();
++        java.util.Map<String, T> rawCarriers = new java.util.HashMap<>(); // BTCCore - 7.12: what goes to the quarantine if removed
+         for (Pair<T, T> entry : entries) {
+             Optional<String> keyResult = ops.getStringValue(entry.getFirst()).result();
+             if (keyResult.isEmpty() || keyResult.get().startsWith(REMOVED_PREFIX)) {
+@@ -291,6 +292,7 @@ public final class DataComponentPatch {
+             } catch (final DecoderException | ArithmeticException exception) {
+                 result = ops.remove(result, keyResult.get());
+                 warnOversized(keyType, source, exception.getMessage());
++                quarantineStored(ops, keyType, entry.getSecond(), source, exception.getMessage()); // BTCCore - 7.12
+                 continue;
+             }
+ 
+@@ -298,6 +300,7 @@ public final class DataComponentPatch {
+             // BTCCore - a carrier has its own limit, and all the carriers of the item share one budget apart from the total of the item
+             if (keyType != null && dev.btc.core.security.item.ItemComponentLimits.isCarrier(keyType)) {
+                 carriers.add(part);
++                rawCarriers.put(keyResult.get(), entry.getSecond()); // BTCCore - 7.12
+             } else {
+                 weighted.add(part);
+             }
+@@ -311,10 +314,44 @@ public final class DataComponentPatch {
+         for (Weighted<String> over : dev.btc.core.security.item.ItemBudgetSelection.overBudget(carriers, limits.maxNodesPerCarrier(), limits.maxStringCharsPerCarrier())) {
+             result = ops.remove(result, over.key());
+             warnOversized(componentType(over.key()), source, carriersExceeded(over));
++            quarantineStored(ops, componentType(over.key()), rawCarriers.get(over.key()), source, carriersExceeded(over)); // BTCCore - 7.12
+         }
+         return result;
+     }
+ 
++    // BTCCore start - 7.12: a carrier removed from an item the server built (stored, or read back) is written to btc-quarantine/ first
++    private static <T> void quarantineStored(final DynamicOps<T> ops, final @Nullable DataComponentType<?> type, final @Nullable T raw, final String source, final @Nullable String reason) {
++        if (type == null || raw == null || !dev.btc.core.security.item.ItemComponentLimits.isCarrier(type)) {
++            return;
++        }
++        dev.btc.core.security.item.ItemQuarantine.quarantine(raw, String.valueOf(BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type)), source, String.valueOf(reason),
++            () -> String.valueOf(ops.convertTo(net.minecraft.nbt.NbtOps.INSTANCE, raw)));
++    }
++
++    @SuppressWarnings({"rawtypes", "unchecked"})
++    private static void quarantineBuilt(final DynamicOps<?> contextOps, final DataComponentType<?> type, final @Nullable Object value, final String source, final @Nullable String reason) {
++        if (value == null || !dev.btc.core.security.item.ItemComponentLimits.isCarrier(type)) {
++            return;
++        }
++        dev.btc.core.security.item.ItemQuarantine.quarantine(value, String.valueOf(BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type)), source, String.valueOf(reason), () -> {
++            DynamicOps<net.minecraft.nbt.Tag> nbt = contextOps instanceof RegistryOps<?> registryOps
++                ? ((RegistryOps)registryOps).withParent(net.minecraft.nbt.NbtOps.INSTANCE) : net.minecraft.nbt.NbtOps.INSTANCE;
++            DataResult<net.minecraft.nbt.Tag> encoded = ((Codec)type.codecOrThrow()).encodeStart(nbt, value);
++            return encoded.result().map(String::valueOf).orElse("<the persistent codec cannot write it>");
++        });
++    }
++
++    /** BTCCore - 7.12: whether {@code value} stays within the budget of its component, so a save keeps it (not measurable: left to the encoder). */
++    public static <T> boolean withinBudget(final net.minecraft.core.RegistryAccess access, final DataComponentType<T> type, final T value) {
++        try {
++            encodeComplexity(access.createSerializationContext(dev.btc.core.security.item.ItemComponentLimits.current().countingOps(type)), type, value);
++            return true;
++        } catch (final DecoderException | ArithmeticException over) {
++            return false;
++        }
++    }
++    // BTCCore end - 7.12
++
+     private static String carriersExceeded(final Weighted<?> over) {
+         dev.btc.core.security.item.ItemComponentLimits limits = dev.btc.core.security.item.ItemComponentLimits.current();
+         return "the carriers of the item together are over " + limits.maxNodesPerCarrier() + " nodes or " + limits.maxStringCharsPerCarrier()
+@@ -355,6 +392,7 @@ public final class DataComponentPatch {
+         }
+         final dev.btc.core.security.item.ItemComponentLimits currentLimits = dev.btc.core.security.item.ItemComponentLimits.current();
+ 
++        final boolean quarantine = !failClosed && !rememberVerdicts; // BTCCore - 7.12: the persistent encode, an item the server built is being stored
+         Reference2ObjectMap<DataComponentType<?>, Object> sanitized = new Reference2ObjectArrayMap<>(this.map.size());
+         java.util.List<dev.btc.core.security.item.ItemBudgetSelection.Weighted<DataComponentType<?>>> weighted = new java.util.ArrayList<>();
+         java.util.List<dev.btc.core.security.item.ItemBudgetSelection.Weighted<DataComponentType<?>>> carriers = new java.util.ArrayList<>();
+@@ -390,6 +428,9 @@ public final class DataComponentPatch {
+             } catch (final DecoderException | ArithmeticException exception) {
+                 changed = true;
+                 warnOversized(entry.getKey(), source, exception.getMessage());
++                if (quarantine) {
++                    quarantineBuilt(contextOps, entry.getKey(), value, source, exception.getMessage()); // BTCCore - 7.12
++                }
+                 if (rememberVerdicts) {
+                     OVERSIZE_VERDICTS.put(value, new OversizeVerdict(entry.getKey(), currentLimits, String.valueOf(exception.getMessage())));
+                 }
+@@ -429,6 +470,9 @@ public final class DataComponentPatch {
+             changed = true;
+             sanitized.remove(over.key());
+             warnOversized(over.key(), source, carriersExceeded(over));
++            if (quarantine) {
++                quarantineBuilt(contextOps, over.key(), this.map.get(over.key()), source, carriersExceeded(over)); // BTCCore - 7.12
++            }
+         }
+         return changed ? (sanitized.isEmpty() ? EMPTY : new DataComponentPatch(sanitized)) : this;
+     }
+diff --git a/net/minecraft/world/item/component/BundleContents.java b/net/minecraft/world/item/component/BundleContents.java
+index d8e31a85b64ca3c26d1750ac9c6ba51b82b38962..363433d672182f9a356f1186dd63296dc015eb97 100644
+--- a/net/minecraft/world/item/component/BundleContents.java
++++ b/net/minecraft/world/item/component/BundleContents.java
+@@ -245,6 +245,13 @@ public final class BundleContents implements ContainerComponent<BundleContents>,
+                 return 0;
+             }
+ 
++            // BTCCore start - 7.12: an insertion that takes the bundle over the budget of a carrier is refused; stored, the whole bundle
++            // would be removed at the next save, with what other players had put in it
++            final boolean bounded = dev.btc.core.security.item.ItemComponentLimits.current().enabled();
++            final List<ItemStack> itemsBefore = bounded ? new ArrayList<>(this.items) : null;
++            final Fraction weightBefore = this.weight;
++            final int countBefore = itemsToAdd.getCount();
++            // BTCCore end - 7.12
+             this.weight = this.weight.add(getStackedWeight(itemWeight, amountToAdd));
+             int stackIndex = this.findStackIndex(itemsToAdd);
+             if (stackIndex != BundleContents.NO_STACK_INDEX) {
+@@ -255,6 +262,15 @@ public final class BundleContents implements ContainerComponent<BundleContents>,
+             } else {
+                 this.items.addFirst(itemsToAdd.split(amountToAdd));
+             }
++            // BTCCore start - 7.12
++            if (bounded && !dev.btc.core.security.item.CarrierBudget.fits(null, net.minecraft.core.component.DataComponents.BUNDLE_CONTENTS, this.toImmutable())) {
++                this.items.clear();
++                this.items.addAll(itemsBefore);
++                this.weight = weightBefore;
++                itemsToAdd.setCount(countBefore);
++                return 0;
++            }
++            // BTCCore end - 7.12
+ 
+             return amountToAdd;
+         }
+diff --git a/net/minecraft/world/level/block/ShulkerBoxBlock.java b/net/minecraft/world/level/block/ShulkerBoxBlock.java
+index 9e10485bfe0dcb0225ae4911bbedd5ae24d79c4d..e1d74b37fe683b6f2027717bf3fdf5898f3be2cb 100644
+--- a/net/minecraft/world/level/block/ShulkerBoxBlock.java
++++ b/net/minecraft/world/level/block/ShulkerBoxBlock.java
+@@ -101,9 +101,12 @@ public class ShulkerBoxBlock extends BaseEntityBlock {
+             if (!level.isClientSide() && player.preventsBlockDrops() && !shulkerBoxBlockEntity.isEmpty()) {
+                 ItemStack itemStack = new ItemStack(state.getBlock());
+                 itemStack.applyComponents(blockEntity.collectComponents());
+-                ItemEntity entity = new ItemEntity(level, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, itemStack);
++                // BTCCore - 7.12: a box over the budget of a carrier is dropped empty, its content next to it, instead of losing it at the next save
++                for (ItemStack drop : dev.btc.core.security.item.CarrierBudget.spillOverBudget(List.of(itemStack), level.registryAccess())) {
++                ItemEntity entity = new ItemEntity(level, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, drop);
+                 entity.setDefaultPickUpDelay();
+                 level.addFreshEntity(entity);
++                } // BTCCore - 7.12
+             } else {
+                 shulkerBoxBlockEntity.unpackLootTable(player, true); // Paper - force clear loot table so replenish data isn't persisted in the stack
+             }
+@@ -133,7 +136,7 @@ public class ShulkerBoxBlock extends BaseEntityBlock {
+ 
+         // Paper start - re-set loot table if it was cleared
+         try {
+-        return super.getDrops(state, params);
++        return dev.btc.core.security.item.CarrierBudget.spillOverBudget(super.getDrops(state, params), params.getLevel().registryAccess()); // BTCCore - 7.12: a box over the budget of a carrier drops its content
+         } finally {
+             if (reAdd != null) reAdd.run();
+         }
