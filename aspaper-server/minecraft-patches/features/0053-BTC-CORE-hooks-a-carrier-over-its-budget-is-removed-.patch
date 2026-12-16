@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 08:51:54 +0100
+Subject: [PATCH] BTC-CORE hooks: a carrier over its budget is removed, not
+ thrown (7.3)
+
+Ported from ScissorsMC/Scissors-ASP b00fecccd2 (Telesphoreo, GPL-3.0), patch 0010. The codec of a component that holds items (shulker box, bundle, crossbow) is cached, and the cache wraps what the codec throws in an UncheckedExecutionException: the DecoderException of the budget was not recognised, so measuring the component threw out of the save or the send of the item instead of removing the component. The cause is unwrapped and the budget failure is handled as any other.
+
+diff --git a/net/minecraft/core/component/DataComponentPatch.java b/net/minecraft/core/component/DataComponentPatch.java
+index beec24ec80dd3ff602aee698efb3292607c63f33..d93641951e1ca00429538e9f1fa639859102b432 100644
+--- a/net/minecraft/core/component/DataComponentPatch.java
++++ b/net/minecraft/core/component/DataComponentPatch.java
+@@ -338,8 +338,23 @@ public final class DataComponentPatch {
+         DynamicOps<io.papermc.paper.util.CountingOps.Value> countingOps = contextOps instanceof RegistryOps<?> registryOps
+             ? ((RegistryOps)registryOps).withParent(dev.btc.core.security.item.ItemComponentLimits.current().countingOps(type))
+             : dev.btc.core.security.item.ItemComponentLimits.current().countingOps(type);
+-        DataResult<io.papermc.paper.util.CountingOps.Value> encoded = ((Codec)type.codecOrThrow()).encodeStart(countingOps, value);
+-        return encoded.result().orElse(null);
++        try {
++            DataResult<io.papermc.paper.util.CountingOps.Value> encoded = ((Codec)type.codecOrThrow()).encodeStart(countingOps, value);
++            return encoded.result().orElse(null);
++        } catch (final com.google.common.util.concurrent.UncheckedExecutionException exception) {
++            // Scissors-ASP b00fecccd2 - the cached codec of a component that holds items wraps the failure of the budget; restore it for the sanitation.
++            Throwable cause = exception.getCause();
++            while (cause instanceof com.google.common.util.concurrent.UncheckedExecutionException) {
++                cause = cause.getCause();
++            }
++            if (cause instanceof DecoderException budgetException) {
++                throw budgetException;
++            }
++            if (cause instanceof ArithmeticException budgetException) {
++                throw budgetException;
++            }
++            throw exception;
++        }
+     }
+ 
+     private static int maxUntrustedNetworkBytes(final DataComponentType<?> type) {
