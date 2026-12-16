@@ -359,6 +359,15 @@ public class AdvancedSlimePaper implements AdvancedSlimePaperAPI {
     }
 
     @Override
+    public void deleteWorld(SlimeLoader loader, String worldName) throws UnknownWorldException, IOException {
+        Objects.requireNonNull(loader, "Loader cannot be null");
+        Objects.requireNonNull(worldName, "World name cannot be null");
+
+        pendingSaves.await(worldName, LAST_SAVE_TIMEOUT); // BTC-CORE (6.11): a save still being written would bring the deleted world back
+        loader.deleteWorld(worldName);
+    }
+
+    @Override
     public SlimeWorld readVanillaWorld(File worldDir, String worldName, SlimeLoader loader) throws InvalidWorldException, WorldLoadedException, WorldTooBigException, IOException, WorldAlreadyExistsException {
         Objects.requireNonNull(worldDir, "World directory cannot be null");
         Objects.requireNonNull(worldName, "World name cannot be null");

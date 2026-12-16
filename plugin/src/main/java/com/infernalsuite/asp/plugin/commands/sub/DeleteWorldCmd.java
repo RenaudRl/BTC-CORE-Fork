@@ -99,7 +99,7 @@ public class DeleteWorldCmd extends com.infernalsuite.asp.plugin.commands.SlimeC
                 return CompletableFuture.runAsync(() -> {
                     try {
                         long start = System.currentTimeMillis();
-                        loader.deleteWorld(worldName);
+                        asp.deleteWorld(loader, worldName); // BTC-CORE (6.11): waits for a save still being written, which would bring it back
 
                         // Now let's delete it from the config file
                         com.infernalsuite.asp.plugin.config.WorldsConfig config = com.infernalsuite.asp.plugin.config.ConfigManager.getWorldConfig();

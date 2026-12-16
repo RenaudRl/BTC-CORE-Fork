@@ -284,6 +284,34 @@ class IslandEntitiesRoundTripTest {
             "the copy saved last is the one on disk, not the older unload save that was still being written");
     }
 
+    /**
+     * 6.11 - a world deleted while its last save is still being written (BTCSky erases an island after its unload,
+     * {@code /swm delete}): the late write used to land after the delete and bring the world back into its source.
+     */
+    @Test
+    void a_world_deleted_right_after_its_unload_save_does_not_come_back_when_that_save_lands() throws Exception {
+        SlowLoader loader = new SlowLoader(storage.resolve("islands"));
+        Island island = new Island(RACE_WORLD, storedEmptyWorld(loader));
+        island.populate();
+        island.unload();
+
+        CompletableFuture<?> lastSave = loader.holdNextWrite(island::save);
+        CompletableFuture<Void> deletion = CompletableFuture.runAsync(() -> {
+            try {
+                AdvancedSlimePaper.instance().deleteWorld(loader, RACE_WORLD);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Thread.sleep(STILL_BLOCKED_MS);
+        assertFalse(deletion.isDone(), "the deletion waits for the save still being written");
+        loader.releaseWrite();
+        lastSave.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        deletion.get(WAIT_SECONDS, TimeUnit.SECONDS);
+
+        assertFalse(loader.worldExists(RACE_WORLD), "the save still being written does not bring the deleted world back");
+    }
+
     // ------------------------------------------------------------------ 6.2: the conversion of a chunk fails at its unload
 
     /**

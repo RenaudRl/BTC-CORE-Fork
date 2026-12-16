@@ -166,6 +166,36 @@ public interface AdvancedSlimePaperAPI {
     void migrateWorld(String worldName, SlimeLoader currentLoader, SlimeLoader newLoader) throws IOException, WorldAlreadyExistsException, UnknownWorldException;
 
     /**
+     * BTC-CORE (6.11): deletes {@code worldName} from {@code loader}, once every save of that world still being written
+     * has landed. Use it instead of {@link SlimeLoader#deleteWorld} whenever the world may have been loaded on this
+     * server: the save of a world just unloaded (or an autosave already queued) is written on the save pool after the
+     * world has left the server, and a delete made directly through the loader in the meantime is undone when that save
+     * lands - the deleted world comes back into its source.
+     *
+     * <p>The wait is the one {@link #readWorld} makes: at most 60 seconds, after which nothing is deleted, an ERROR is
+     * logged and an {@link IOException} is thrown, so that the caller can try again once the save has landed. Saves are
+     * tracked by world name, whatever their source.
+     *
+     * <p>Unload the world first ({@code Bukkit.unloadWorld}): a world still loaded keeps being saved, and its next save
+     * writes it back. Nothing here unloads it, or refuses it. On a
+     * {@link com.infernalsuite.asp.api.loaders.LockableSlimeLoader} the delete keeps the conditions of that loader (see
+     * its documentation). Blocking I/O: call it off the main thread and off region threads.
+     *
+     * <pre>{@code
+     * Bukkit.unloadWorld(worldName, false);
+     * // later, on an async thread:
+     * AdvancedSlimePaperAPI.instance().deleteWorld(loader, worldName);
+     * }</pre>
+     *
+     * @param loader    the source to delete the world from
+     * @param worldName the name of the world
+     * @throws UnknownWorldException if {@code loader} has no world of that name (once the saves have landed)
+     * @throws IOException           if a save of the world is still being written after the wait (nothing is deleted),
+     *                               or the source could not delete it
+     */
+    void deleteWorld(SlimeLoader loader, String worldName) throws UnknownWorldException, IOException;
+
+    /**
      * Creates an empty world.
      * <br>
      * <b>This method does not load the world, nor save it to a datasource.</b> Use {@link #loadWorld(SlimeWorld, boolean)}, and {@link #saveWorld(SlimeWorld)} for that.
