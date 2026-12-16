@@ -53,6 +53,7 @@ public final class WorldLeaseKeeperCheck {
         reReadWaitsForThePendingReleaseThenFencesIt();
         lastSaveThatOutlastsTheTimeoutKeepsTheLeaseUntilItLands();
         stopDoesNotWaitForeverForALastSaveThatNeverEnds();
+        stopWaitsForSeveralLastSavesTogetherNotOneAfterTheOther();
         leaseReadButNeverLoadedIsGivenBackAfterOneRenewal();
         leaseTakenOverIsReportedLostAndNeverTakenBack();
         leaseDroppedOnAFreeWorldIsLostNotTakenBack();
@@ -169,6 +170,28 @@ public final class WorldLeaseKeeperCheck {
         f.keeper.releaseAfter(f.loader, ISLAND, generation, new CompletableFuture<>());
         CompletableFuture.runAsync(() -> f.keeper.shutdown(() -> { })).get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
         check(f.loader.releaseAllCalls.get() == 1 && f.loader.heldLocks().isEmpty(), "the stop releases every lease");
+        f.close();
+    }
+
+    /**
+     * 6.10 (review): the stop waits once for the last saves still being written, not once per world: with N worlds whose
+     * save never ends, it used to wait N times the timeout, so a stop with many islands just unloaded never ended in time.
+     */
+    private static void stopWaitsForSeveralLastSavesTogetherNotOneAfterTheOther() throws Exception {
+        final Duration timeout = Duration.ofMillis(400);
+        final Fixture f = new Fixture(true, timeout);
+        for (final String world : List.of(ISLAND, NETHER, "btcsky_isle_end_0003", "btcsky_isle_end_0004")) {
+            f.loader.rows.putIfAbsent(world, new Row(null, 0L));
+            f.keeper.releaseAfter(f.loader, world, f.keeper.acquire(f.loader, world), new CompletableFuture<>());
+        }
+
+        final long start = System.nanoTime();
+        CompletableFuture.runAsync(() -> f.keeper.shutdown(() -> { })).get(WAIT.toMillis() * 4, TimeUnit.MILLISECONDS);
+        final long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+        check(elapsedMs < timeout.toMillis() * 2,
+                "four saves that never end are waited for together (about " + timeout.toMillis() + " ms), not one after the other (" + elapsedMs + " ms)");
+        check(f.loader.releaseAllCalls.get() == 1 && f.loader.heldLocks().isEmpty(), "and the stop releases every lease");
         f.close();
     }
 

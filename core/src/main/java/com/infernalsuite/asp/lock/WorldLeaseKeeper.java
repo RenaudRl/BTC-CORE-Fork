@@ -226,19 +226,23 @@ public final class WorldLeaseKeeper {
         } catch (RuntimeException failure) {
             LOGGER.error("The final saves of the leased worlds did not all complete", failure);
         }
-        for (Map.Entry<String, CompletableFuture<Void>> pending : List.copyOf(pendingReleases.entrySet())) {
-            try {
-                pending.getValue().get(lastSaveTimeout.toMillis(), TimeUnit.MILLISECONDS); // a release never throws
-            } catch (TimeoutException stillWriting) {
-                // The stop does not wait for ever: the grouped release below fences that save out.
-                LOGGER.error("The last save of world {} was still being written when its lease was released at shutdown: "
-                        + "if it lands later, the source refuses it.", pending.getKey());
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                break;
-            } catch (java.util.concurrent.ExecutionException unreachable) {
-                LOGGER.warn("The release of world {} failed at shutdown", pending.getKey(), unreachable);
-            }
+        // One wait for all of them, bounded once: waited for one after the other, N worlds whose save does not end
+        // made the stop last N times the timeout.
+        final Map<String, CompletableFuture<Void>> pending = Map.copyOf(pendingReleases);
+        try {
+            CompletableFuture.allOf(pending.values().toArray(CompletableFuture[]::new)).get(lastSaveTimeout.toMillis(), TimeUnit.MILLISECONDS); // a release never throws
+        } catch (TimeoutException stillWriting) {
+            // The stop does not wait for ever: the grouped release below fences those saves out.
+            pending.forEach((worldName, release) -> {
+                if (!release.isDone()) {
+                    LOGGER.error("The last save of world {} was still being written when its lease was released at shutdown: "
+                            + "if it lands later, the source refuses it.", worldName);
+                }
+            });
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException unreachable) {
+            LOGGER.warn("The release of a world failed at shutdown", unreachable);
         }
         for (LockableSlimeLoader loader : tracked.keySet()) {
             try {
