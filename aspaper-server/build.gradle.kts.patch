@@ -105,7 +105,7 @@
              "Build-Number" to (build ?: ""),
              "Build-Time" to buildTime.toString(),
              "Git-Branch" to gitBranch,
-@@ -242,6 +_,31 @@
+@@ -242,6 +_,32 @@
  
  tasks.test {
      include("**/**TestSuite.class")
@@ -134,6 +134,7 @@
 +    include("**/org/bukkit/craftbukkit/scheduler/*Test.class") // BTCCore - Bukkit scheduler queue, no server needed
 +    include("**/io/papermc/paper/threadedregions/*Test.class") // BTCCore - entity scheduler, mocked entity, no server needed
 +    include("**/io/papermc/paper/redstone/*Test.class") // BTCCore - EIGENCRAFT redstone walk on a mocked level, no server needed
++    include("**/net/minecraft/commands/*Test.class") // BTCCore - client command tree build, plain Brigadier nodes, no server needed
      workingDir = temporaryDir
      useJUnitPlatform {
          forkEvery = 1

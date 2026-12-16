@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 04:44:45 +0100
+Subject: [PATCH] BTC-CORE hooks: the client command tree is built without
+ hashing the live tree
+
+Fix for the race behind PaperMC/Paper#14581 (the PR itself, nalart11, targets SuggestionBox of 26.4 and is not portable; GPL-3.0-only). Commands#sendAsync filled a HashMap keyed by CommandNode on the async command pool; CommandNode#hashCode walks the whole live sub-tree, so a command registered by the server thread meanwhile (plugin enable, syncCommands) threw a ConcurrentModificationException and the player never got the packet. The build moves to a static buildUsableTree on an IdentityHashMap (lookups are by node instance), and a CME that still comes from iterating the live tree rebuilds the tree once on the server thread, the only writer. Bug fix, no key.
+
+diff --git a/net/minecraft/commands/Commands.java b/net/minecraft/commands/Commands.java
+index 891a4d2ce29a3954c10ad1a091ef8247a6b7a7cc..b6bbd61bf422a259408bfcb266ffa3081e7a6327 100644
+--- a/net/minecraft/commands/Commands.java
++++ b/net/minecraft/commands/Commands.java
+@@ -513,14 +513,34 @@ public class Commands {
+         new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy()
+     );
+ 
+-    private void sendAsync(ServerPlayer player, RootCommandNode<CommandSourceStack> dispatcherRoot) {
+-        // Paper end - Perf: Async command map building
+-        Map<CommandNode<CommandSourceStack>, CommandNode<CommandSourceStack>> playerCommands = new HashMap<>();
+-        RootCommandNode<CommandSourceStack> root = new RootCommandNode<>();
+-        // Paper start - Perf: Async command map building; pass copy of root
++    // BTC-CORE start - PaperMC/Paper#14581: the build of the client tree is its own method, and it no longer hashes the live tree
++    static <S> RootCommandNode<S> buildUsableTree(final RootCommandNode<S> dispatcherRoot, final S commandFilter) {
++        // Identity keys: CommandNode#hashCode() recurses through the whole live sub-tree and the lookups are by node instance anyway
++        final Map<CommandNode<S>, CommandNode<S>> playerCommands = new java.util.IdentityHashMap<>();
++        final RootCommandNode<S> root = new RootCommandNode<>();
+         playerCommands.put(dispatcherRoot, root);
+-        fillUsableCommands(dispatcherRoot, root, player.createCommandSourceStack(), playerCommands);
+-        // Paper end - Perf: Async command map building; pass copy of root
++        fillUsableCommands(dispatcherRoot, root, commandFilter, playerCommands);
++        return root;
++    }
++
++    private void sendAsync(final ServerPlayer player, final RootCommandNode<CommandSourceStack> dispatcherRoot) {
++        this.sendAsync(player, dispatcherRoot, false);
++    }
++
++    private void sendAsync(final ServerPlayer player, final RootCommandNode<CommandSourceStack> dispatcherRoot, final boolean onServerThread) {
++        // Paper end - Perf: Async command map building
++        final RootCommandNode<CommandSourceStack> root;
++        try {
++            root = buildUsableTree(dispatcherRoot, player.createCommandSourceStack());
++        } catch (final java.util.ConcurrentModificationException e) {
++            if (onServerThread) {
++                throw e; // the server thread is the only writer of the tree: this is not the race, do not loop
++            }
++            // The tree was written to while this pool thread read it and the packet would be lost: build it again where nothing can write
++            net.minecraft.server.MinecraftServer.getServer().execute(() -> this.sendAsync(player, dispatcherRoot, true));
++            return;
++        }
++        // BTC-CORE end
+ 
+         java.util.Collection<String> bukkit = new java.util.LinkedHashSet<>();
+         for (CommandNode<?> node : root.getChildren()) {
