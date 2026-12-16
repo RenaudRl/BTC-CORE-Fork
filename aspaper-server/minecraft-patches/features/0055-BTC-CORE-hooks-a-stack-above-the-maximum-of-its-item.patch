@@ -1,0 +1,197 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 09:03:47 +0100
+Subject: [PATCH] BTC-CORE hooks: a stack above the maximum of its item is
+ brought back to it, not deleted (7.1)
+
+Ported from ScissorsMC/Scissors-ASP a5bea5fdcc (Telesphoreo, GPL-3.0), patch 0014, reduced to what our base needs: Scissors' patch changes a sanitation layer we do not have (it deletes invalid items), ours ignored an oversized creative stack and turned an oversized entry of a shulker box, bundle or crossbow into nothing when the stack was created. ItemStack.sanitizeCreativeItem and sanitizeNestedItems bring the counts back to the maximum of the item; the creative handler uses the first, the codec that reads a stack from storage uses the second. Only counts are touched: invalid components, area effect clouds and the client-bound encoding of Scissors' layer are not ported.
+
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 7de0a0998f7117163b29b7ee255cb13d0dfa4a2f..4b9d2fed37d1388cb7f7ca6e4f1f4dbdc20fc241 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -273,6 +273,7 @@ public class ServerGamePacketListenerImpl
+     private static final Component INVALID_COMMAND_SIGNATURE = Component.translatable("chat.disabled.invalid_command_signature").withStyle(ChatFormatting.RED);
+     public ServerPlayer player;
+     public final PlayerChunkSender chunkSender;
++    private long lastClampedCreativeStackWarning; // BTCCore - Scissors-ASP a5bea5fdcc: rate-limit the log of a clamped creative stack
+     private int tickCount;
+     private int ackBlockChangesUpTo = -1;
+     private final TickThrottler dropSpamThrottler = new TickThrottler(20, 1480);
+@@ -3638,11 +3639,22 @@ public class ServerGamePacketListenerImpl
+             }
+ 
+             boolean validSlot = packet.slotNum() >= 1 && packet.slotNum() <= 45;
++            // BTCCore start - Scissors-ASP a5bea5fdcc: a stack above the maximum of its item is brought back to it instead of being ignored
++            ItemStack sanitizedItem = ItemStack.sanitizeCreativeItem(itemStack);
++            if (sanitizedItem != itemStack) {
++                long now = Util.getMillis();
++                if (now - this.lastClampedCreativeStackWarning >= 1000L) { // rate limit: a client can send this every tick
++                    this.lastClampedCreativeStackWarning = now;
++                    LOGGER.warn("Brought an oversized creative inventory stack of {} from {} for {} back to its maximum", itemStack.typeHolder().getRegisteredName(), itemStack.getCount(), this.player.getScoreboardName());
++                }
++                itemStack = sanitizedItem;
++            }
++            // BTCCore end
+             boolean validData = itemStack.isEmpty() || itemStack.getCount() <= itemStack.getMaxStackSize();
+-            if (drop || (validSlot && !ItemStack.matches(this.player.inventoryMenu.getSlot(packet.slotNum()).getItem(), packet.itemStack()))) { // Insist on valid slot
++            if (drop || (validSlot && !ItemStack.matches(this.player.inventoryMenu.getSlot(packet.slotNum()).getItem(), itemStack))) { // Insist on valid slot // BTCCore - compare the sanitized stack
+                 // CraftBukkit start - Call click event
+                 org.bukkit.inventory.InventoryView inventory = this.player.inventoryMenu.getBukkitView();
+-                org.bukkit.inventory.ItemStack item = CraftItemStack.asBukkitCopy(packet.itemStack());
++                org.bukkit.inventory.ItemStack item = CraftItemStack.asBukkitCopy(itemStack); // BTCCore - the sanitized stack
+ 
+                 SlotType type = SlotType.QUICKBAR;
+                 if (drop) {
+diff --git a/net/minecraft/world/item/ItemStack.java b/net/minecraft/world/item/ItemStack.java
+index 8d8e276c102ef053564864ae46ac210b8163770e..071e27ccb48ea426b39dc9b7a81692ce025af517 100644
+--- a/net/minecraft/world/item/ItemStack.java
++++ b/net/minecraft/world/item/ItemStack.java
+@@ -116,7 +116,16 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+                     ExtraCodecs.optionalAlwaysPresentFieldOf(ExtraCodecs.intRange(1, 99), "count", 1).forGetter(ItemStack::getCount),
+                     DataComponentPatch.CODEC.optionalFieldOf("components", DataComponentPatch.EMPTY).forGetter(s -> s.components.asPatch())
+                 )
+-                .apply(i, ItemStack::new)
++                // BTCCore start - Scissors-ASP a5bea5fdcc: the entries of a box, a bundle or a crossbow above the maximum of their item are brought back to it when a stack is read
++                .apply(i, (item, count, patch) -> {
++                    ItemStack decoded = new ItemStack(item, count, patch);
++                    ItemStack sanitized = sanitizeUnsafeData(decoded);
++                    if (sanitized != decoded) {
++                        ItemStack.LOGGER.warn("Brought the oversized stacks held by {} back to their maximum while loading it", item.getRegisteredName());
++                    }
++                    return sanitized;
++                })
++                // BTCCore end
+         )
+     );
+     public static final Codec<ItemStack> CODEC = Codec.lazyInitialized(MAP_CODEC::codec);
+@@ -338,6 +347,129 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+         return DataResult.success(Unit.INSTANCE);
+     }
+ 
++    // BTCCore start - Scissors-ASP a5bea5fdcc: a stack above the maximum of its item is brought back to it, not deleted
++    // The item stays and its count is the maximum: 64 swords in a shulker box, loaded or sent from the creative inventory,
++    // are one sword and not nothing. Only counts are touched; whether the components are valid is not decided here.
++    /**
++     * The stack a creative client sent, with a count above the maximum of the item brought back to the maximum.
++     * Returns the same instance when the count is right.
++     */
++    public static ItemStack sanitizeCreativeItem(final ItemStack itemStack) {
++        ItemStack sanitized = sanitizeUnsafeData(itemStack);
++        if (sanitized.isEmpty()) {
++            return sanitized;
++        }
++        int maxStackSize = sanitized.getMaxStackSize();
++        if (sanitized.getCount() > maxStackSize) {
++            return maxStackSize > 0 ? sanitized.copyWithCount(maxStackSize) : ItemStack.EMPTY;
++        }
++        return sanitized;
++    }
++
++    /** What is cleaned in an item wherever it is read from storage or from a client: the counts of what it holds. */
++    public static ItemStack sanitizeUnsafeData(final ItemStack itemStack) {
++        return sanitizeNestedItems(itemStack);
++    }
++
++    /**
++     * A copy of the stack whose bundle, crossbow and container entries above the maximum stack size of their item are
++     * brought back to it (the entries of those, in turn), or the same instance when nothing is above.
++     */
++    public static ItemStack sanitizeNestedItems(final ItemStack itemStack) {
++        if (itemStack.isEmpty()) {
++            return itemStack;
++        }
++        ItemStack result = itemStack;
++
++        BundleContents bundle = result.get(DataComponents.BUNDLE_CONTENTS);
++        if (bundle != null) {
++            List<ItemStackTemplate> clamped = clampNestedItems(bundle.items());
++            if (clamped != null) {
++                result = result == itemStack ? itemStack.copy() : result;
++                result.set(DataComponents.BUNDLE_CONTENTS, new BundleContents(List.copyOf(clamped)));
++            }
++        }
++
++        ChargedProjectiles charged = result.get(DataComponents.CHARGED_PROJECTILES);
++        if (charged != null) {
++            List<ItemStackTemplate> clamped = clampNestedItems(charged.items());
++            if (clamped != null) {
++                result = result == itemStack ? itemStack.copy() : result;
++                result.set(DataComponents.CHARGED_PROJECTILES, new ChargedProjectiles(List.copyOf(clamped)));
++            }
++        }
++
++        ItemContainerContents container = result.get(DataComponents.CONTAINER);
++        if (container != null) {
++            ItemContainerContents clamped = clampContainer(container);
++            if (clamped != null) {
++                result = result == itemStack ? itemStack.copy() : result;
++                result.set(DataComponents.CONTAINER, clamped);
++            }
++        }
++
++        return result;
++    }
++
++    private static boolean holdsItems(final ItemStackTemplate item) {
++        return item.get(DataComponents.BUNDLE_CONTENTS) != null || item.get(DataComponents.CHARGED_PROJECTILES) != null || item.get(DataComponents.CONTAINER) != null;
++    }
++
++    // The entry with its count at most the maximum of its item, and what it holds in turn; the same instance when nothing is above.
++    private static ItemStackTemplate clampNestedItem(final ItemStackTemplate item) {
++        int maxStackSize = item.getMaxStackSize();
++        ItemStackTemplate clamped = maxStackSize > 0 && item.count() > maxStackSize ? item.withCount(maxStackSize) : item;
++        if (holdsItems(clamped)) {
++            // Not clamped.create(): it refuses (empty) an entry that holds an entry above its maximum, which is what is cleaned here.
++            ItemStack created = new ItemStack(clamped.item(), clamped.count(), clamped.components());
++            if (!created.isEmpty()) {
++                ItemStack sanitized = sanitizeNestedItems(created);
++                if (sanitized != created) {
++                    return ItemStackTemplate.fromNonEmptyStack(sanitized);
++                }
++            }
++        }
++        return clamped;
++    }
++
++    // The list with every entry clamped, or null when none was above.
++    private static @Nullable List<ItemStackTemplate> clampNestedItems(final List<ItemStackTemplate> items) {
++        List<ItemStackTemplate> clamped = null;
++        for (int i = 0; i < items.size(); i++) {
++            ItemStackTemplate item = items.get(i);
++            ItemStackTemplate result = clampNestedItem(item);
++            if (result != item && clamped == null) {
++                clamped = new java.util.ArrayList<>(items.subList(0, i));
++            }
++            if (clamped != null) {
++                clamped.add(result);
++            }
++        }
++        return clamped;
++    }
++
++    // The container with every slot clamped, or null when none was above.
++    private static @Nullable ItemContainerContents clampContainer(final ItemContainerContents container) {
++        List<Optional<ItemStackTemplate>> slots = container.items;
++        List<ItemStack> rebuilt = null;
++        for (int i = 0; i < slots.size(); i++) {
++            Optional<ItemStackTemplate> slot = slots.get(i);
++            ItemStackTemplate entry = slot.orElse(null);
++            ItemStackTemplate clamped = entry == null ? null : clampNestedItem(entry);
++            if (clamped != entry && rebuilt == null) {
++                rebuilt = new java.util.ArrayList<>();
++                for (int j = 0; j < i; j++) {
++                    rebuilt.add(slots.get(j).map(ItemStackTemplate::create).orElse(ItemStack.EMPTY));
++                }
++            }
++            if (rebuilt != null) {
++                rebuilt.add(clamped == null ? ItemStack.EMPTY : clamped.create());
++            }
++        }
++        return rebuilt == null ? null : ItemContainerContents.fromItems(rebuilt);
++    }
++    // BTCCore end
++
+     public boolean isEmpty() {
+         return this == EMPTY || this.item.value() == Items.AIR || this.count <= 0;
+     }
