@@ -1,0 +1,324 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 08:45:22 +0100
+Subject: [PATCH] BTC-CORE hooks: CountingOps counts nodes and string
+ characters (7.4)
+
+Ported from ScissorsMC/Scissors-ASP 3090705722 (Telesphoreo, GPL-3.0), paper patch 0012: CountingOps takes a node and a string budget besides the depth, and reports them on its values, so the item components can be measured.
+
+diff --git a/src/main/java/io/papermc/paper/util/CountingOps.java b/src/main/java/io/papermc/paper/util/CountingOps.java
+index 1081e24e4c0a51b791581f9e82556ea63b427b75..9e17ebae524a34f838e448a1feeb230d99622ce2 100644
+--- a/src/main/java/io/papermc/paper/util/CountingOps.java
++++ b/src/main/java/io/papermc/paper/util/CountingOps.java
+@@ -21,9 +21,17 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+     public static final CountingOps INSTANCE = new CountingOps(Tag.MAX_DEPTH);
+ 
+     private final int maxDepth;
++    private final long maxNodes;
++    private final long maxStringChars;
+ 
+     public CountingOps(final int maxDepth) {
++        this(maxDepth, Long.MAX_VALUE, Long.MAX_VALUE);
++    }
++
++    public CountingOps(final int maxDepth, final long maxNodes, final long maxStringChars) {
+         this.maxDepth = maxDepth;
++        this.maxNodes = maxNodes;
++        this.maxStringChars = maxStringChars;
+     }
+ 
+     @Override
+@@ -48,17 +56,17 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+ 
+     @Override
+     public Value createNumeric(final Number value) {
+-        return Value.PRIMITIVE;
++        return this.primitive(0);
+     }
+ 
+     @Override
+     public Value createString(final String value) {
+-        return Value.PRIMITIVE;
++        return this.primitive(value.length());
+     }
+ 
+     @Override
+     public Value createBoolean(final boolean value) {
+-        return Value.PRIMITIVE;
++        return this.primitive(0);
+     }
+ 
+     @Override
+@@ -80,11 +88,12 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+     public DataResult<Value> mergeToList(final Value input, final Value value) {
+         final Accumulator accumulator = new Accumulator();
+         if (input.kind == Value.Kind.LIST) {
+-            accumulator.acceptDepth(input.depth - 1);
++            accumulator.acceptContents(input);
+         } else if (input.kind != Value.Kind.EMPTY) {
+             accumulator.accept(input);
+         }
+         accumulator.accept(value);
++        this.checkBudget(accumulator);
+         return DataResult.success(this.container(Value.Kind.LIST, accumulator));
+     }
+ 
+@@ -92,11 +101,14 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+     public DataResult<Value> mergeToList(final Value input, final List<Value> values) {
+         final Accumulator accumulator = new Accumulator();
+         if (input.kind == Value.Kind.LIST) {
+-            accumulator.acceptDepth(input.depth - 1);
++            accumulator.acceptContents(input);
+         } else if (input.kind != Value.Kind.EMPTY) {
+             accumulator.accept(input);
+         }
+-        values.forEach(accumulator::accept);
++        values.forEach(value -> {
++            accumulator.accept(value);
++            this.checkBudget(accumulator);
++        });
+         return DataResult.success(this.container(Value.Kind.LIST, accumulator));
+     }
+ 
+@@ -104,11 +116,13 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+     public DataResult<Value> mergeToMap(final Value input, final Value key, final Value value) {
+         final Accumulator accumulator = new Accumulator();
+         if (input.kind == Value.Kind.MAP) {
+-            accumulator.acceptDepth(input.depth - 1);
++            accumulator.acceptContents(input);
+         } else if (input.kind != Value.Kind.EMPTY) {
+             accumulator.accept(input);
+         }
++        accumulator.accept(key);
+         accumulator.accept(value);
++        this.checkBudget(accumulator);
+         return DataResult.success(this.container(Value.Kind.MAP, accumulator));
+     }
+ 
+@@ -116,12 +130,14 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+     public DataResult<Value> mergeToMap(final Value input, final Map<Value, Value> values) {
+         final Accumulator accumulator = new Accumulator();
+         if (input.kind == Value.Kind.MAP) {
+-            accumulator.acceptDepth(input.depth - 1);
++            accumulator.acceptContents(input);
+         } else if (input.kind != Value.Kind.EMPTY) {
+             accumulator.accept(input);
+         }
+         values.forEach((key, value) -> {
++            accumulator.accept(key);
+             accumulator.accept(value);
++            this.checkBudget(accumulator);
+         });
+         return DataResult.success(this.container(Value.Kind.MAP, accumulator));
+     }
+@@ -130,12 +146,14 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+     public DataResult<Value> mergeToMap(final Value input, final MapLike<Value> values) {
+         final Accumulator accumulator = new Accumulator();
+         if (input.kind == Value.Kind.MAP) {
+-            accumulator.acceptDepth(input.depth - 1);
++            accumulator.acceptContents(input);
+         } else if (input.kind != Value.Kind.EMPTY) {
+             accumulator.accept(input);
+         }
+         values.entries().forEach(entry -> {
++            accumulator.accept(entry.getFirst());
+             accumulator.accept(entry.getSecond());
++            this.checkBudget(accumulator);
+         });
+         return DataResult.success(this.container(Value.Kind.MAP, accumulator));
+     }
+@@ -153,7 +171,11 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+     @Override
+     public Value createMap(final Stream<Pair<Value, Value>> map) {
+         final Accumulator accumulator = new Accumulator();
+-        map.forEach(entry -> accumulator.accept(entry.getSecond()));
++        map.forEach(entry -> {
++            accumulator.accept(entry.getFirst());
++            accumulator.accept(entry.getSecond());
++            this.checkBudget(accumulator);
++        });
+         return this.container(Value.Kind.MAP, accumulator);
+     }
+ 
+@@ -161,7 +183,9 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+     public Value createMap(final Map<Value, Value> map) {
+         final Accumulator accumulator = new Accumulator();
+         map.forEach((key, value) -> {
++            accumulator.accept(key);
+             accumulator.accept(value);
++            this.checkBudget(accumulator);
+         });
+         return this.container(Value.Kind.MAP, accumulator);
+     }
+@@ -169,23 +193,26 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+     @Override
+     public Value createList(final Stream<Value> input) {
+         final Accumulator accumulator = new Accumulator();
+-        input.forEach(accumulator::accept);
++        input.forEach(value -> {
++            accumulator.accept(value);
++            this.checkBudget(accumulator);
++        });
+         return this.container(Value.Kind.LIST, accumulator);
+     }
+ 
+     @Override
+     public Value createByteList(final ByteBuffer input) {
+-        return Value.PRIMITIVE;
++        return this.primitiveList(input.remaining());
+     }
+ 
+     @Override
+     public Value createIntList(final IntStream input) {
+-        return Value.PRIMITIVE;
++        return this.primitiveList(input.count());
+     }
+ 
+     @Override
+     public Value createLongList(final LongStream input) {
+-        return Value.PRIMITIVE;
++        return this.primitiveList(input.count());
+     }
+ 
+     @Override
+@@ -209,45 +236,101 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+     }
+ 
+     private Value container(final Value.Kind kind, final Accumulator accumulator) {
+-        return this.container(kind, accumulator.maxDepth);
++        return this.container(kind, accumulator.maxDepth, accumulator.nodes, accumulator.stringChars);
+     }
+ 
+     private Value container(final Value.Kind kind, final int childDepth) {
++        return this.container(kind, childDepth, 0, 0);
++    }
++
++    private Value container(final Value.Kind kind, final int childDepth, final long childNodes, final long stringChars) {
+         final int depth = childDepth + 1;
+         if (depth > this.maxDepth) {
+             throw new DecoderException("NBT depth exceeded: " + depth + " > " + this.maxDepth);
+         }
+-        return new Value(kind, depth);
++        final Value value = new Value(kind, depth, Math.addExact(childNodes, 1), stringChars);
++        this.checkBudget(value);
++        return value;
++    }
++
++    private Value primitive(final long stringChars) {
++        final Value value = new Value(Value.Kind.PRIMITIVE, 0, 1, stringChars);
++        this.checkBudget(value);
++        return value;
++    }
++
++    private Value primitiveList(final long elements) {
++        final Value value = new Value(Value.Kind.PRIMITIVE, 0, Math.addExact(elements, 1), 0);
++        this.checkBudget(value);
++        return value;
++    }
++
++    private void checkBudget(final Accumulator accumulator) {
++        this.checkBudget(accumulator.nodes + 1, accumulator.stringChars);
++    }
++
++    private void checkBudget(final Value value) {
++        this.checkBudget(value.nodes, value.stringChars);
++    }
++
++    private void checkBudget(final long nodes, final long stringChars) {
++        if (nodes > this.maxNodes) {
++            throw new DecoderException("Encoded value node count exceeded: " + nodes + " > " + this.maxNodes);
++        }
++        if (stringChars > this.maxStringChars) {
++            throw new DecoderException("Encoded value string length exceeded: " + stringChars + " > " + this.maxStringChars);
++        }
+     }
+ 
+     private static final class Accumulator {
+         private int maxDepth;
++        private long nodes;
++        private long stringChars;
+ 
+         private void accept(final Value value) {
+             this.acceptDepth(value.depth);
++            this.nodes = Math.addExact(this.nodes, value.nodes);
++            this.stringChars = Math.addExact(this.stringChars, value.stringChars);
+         }
+ 
+         private void acceptDepth(final int depth) {
+             this.maxDepth = Math.max(this.maxDepth, depth);
+         }
++
++        private void acceptContents(final Value value) {
++            this.acceptDepth(value.depth - 1);
++            this.nodes = Math.addExact(this.nodes, value.nodes - 1);
++            this.stringChars = Math.addExact(this.stringChars, value.stringChars);
++        }
+     }
+ 
+     public static final class Value {
+-        private static final Value EMPTY = new Value(Kind.EMPTY, 0);
+-        private static final Value PRIMITIVE = new Value(Kind.PRIMITIVE, 0);
++        private static final Value EMPTY = new Value(Kind.EMPTY, 0, 0, 0);
+ 
+         private final Kind kind;
+         private final int depth;
++        private final long nodes;
++        private final long stringChars;
+ 
+-        private Value(final Kind kind, final int depth) {
++        private Value(final Kind kind, final int depth, final long nodes, final long stringChars) {
+             this.kind = kind;
+             this.depth = depth;
++            this.nodes = nodes;
++            this.stringChars = stringChars;
+         }
+ 
+         public int depth() {
+             return this.depth;
+         }
+ 
++        public long nodes() {
++            return this.nodes;
++        }
++
++        public long stringChars() {
++            return this.stringChars;
++        }
++
+         private enum Kind {
+             EMPTY,
+             PRIMITIVE,
+@@ -272,13 +355,14 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+         @Override
+         protected Accumulator append(final Accumulator builder, final Value value) {
+             builder.accept(value);
++            this.ops.checkBudget(builder);
+             return builder;
+         }
+ 
+         @Override
+         protected DataResult<Value> build(final Accumulator builder, final Value prefix) {
+             if (prefix.kind == Value.Kind.LIST) {
+-                builder.acceptDepth(prefix.depth - 1);
++                builder.acceptContents(prefix);
+             } else if (prefix.kind != Value.Kind.EMPTY) {
+                 builder.accept(prefix);
+             }
+@@ -301,14 +385,16 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+ 
+         @Override
+         protected Accumulator append(final Value key, final Value value, final Accumulator builder) {
++            builder.accept(key);
+             builder.accept(value);
++            this.ops.checkBudget(builder);
+             return builder;
+         }
+ 
+         @Override
+         protected DataResult<Value> build(final Accumulator builder, final Value prefix) {
+             if (prefix.kind == Value.Kind.MAP) {
+-                builder.acceptDepth(prefix.depth - 1);
++                builder.acceptContents(prefix);
+             } else if (prefix.kind != Value.Kind.EMPTY) {
+                 builder.accept(prefix);
+             }

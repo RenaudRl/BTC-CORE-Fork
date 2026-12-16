@@ -1,0 +1,445 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 08:45:22 +0100
+Subject: [PATCH] BTC-CORE hooks: the work a component of an item makes the
+ codecs do is bounded (7.4)
+
+Ported from ScissorsMC/Scissors-ASP 3090705722 (Telesphoreo, GPL-3.0), patch 0010. Every component is measured with a node, string and depth budget at the persistent decode and encode of DataComponentPatch and at the network decode and encode; an oversized component is removed from the item and logged, the rest of the item stays. A client may not send more than a byte budget per component, duplicate components are refused, and an item whose component was stripped by the codec makes the creative handler resend the slot so the client does not keep its own copy. The limits are btccore.yml security.item-components.* (ItemComponentLimits), not Scissors' constants: 1024 nodes per component erased a shulker box holding items with a long lore, so a box, a bundle, a crossbow and block entity data have a limit of their own.
+
+Fail closed on what a client sent: when the persistent codec cannot encode a component (no result to measure), the component used to be kept unmeasured, so a client could pass the limits with a value the codec refuses (max_stack_size 500 travels as a VarInt, its persistent codec takes 1 to 99) and the chunk or the player holding it failed to save later. Decoding on the server is reading what a client sent, so a component that cannot be measured is removed there. Persistent encode/decode and network encode (what plugins build, Typewriter, CraftEngine, BetterModel) keep the previous behaviour: the real encoder reports it.
+
+diff --git a/net/minecraft/core/component/DataComponentPatch.java b/net/minecraft/core/component/DataComponentPatch.java
+index 99668e7ac52fa079d7a475ff3fc3b63c566b2d63..beec24ec80dd3ff602aee698efb3292607c63f33 100644
+--- a/net/minecraft/core/component/DataComponentPatch.java
++++ b/net/minecraft/core/component/DataComponentPatch.java
+@@ -1,25 +1,39 @@
+ package net.minecraft.core.component;
+ 
+ import com.google.common.collect.Sets;
++import com.mojang.datafixers.util.Pair;
+ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.DataResult;
++import com.mojang.serialization.DynamicOps;
++import com.mojang.serialization.MapLike;
++import io.netty.handler.codec.DecoderException;
+ import it.unimi.dsi.fastutil.objects.ObjectIterable;
+ import it.unimi.dsi.fastutil.objects.Reference2ObjectArrayMap;
+ import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
+ import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
++import java.util.Optional;
+ import java.util.Set;
+ import java.util.Map.Entry;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.atomic.AtomicLong;
+ import java.util.function.Predicate;
+ import net.minecraft.core.registries.BuiltInRegistries;
+ import net.minecraft.network.RegistryFriendlyByteBuf;
++import net.minecraft.network.VarInt;
+ import net.minecraft.network.codec.ByteBufCodecs;
+ import net.minecraft.network.codec.StreamCodec;
+ import net.minecraft.resources.Identifier;
++import net.minecraft.resources.RegistryOps;
+ import org.jspecify.annotations.Nullable;
++import org.slf4j.Logger;
+ 
+ public final class DataComponentPatch {
++    private static final Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
++    // BTCCore - the limits are btccore.yml security.item-components.* (ItemComponentLimits), not constants: Scissors' 1024 nodes
++    // per component would erase the contents of a shulker box holding a few items with a long lore.
++    private static final AtomicLong NEXT_OVERSIZED_WARNING_NANOS = new AtomicLong();
+     public static final DataComponentPatch EMPTY = new DataComponentPatch(Reference2ObjectMaps.emptyMap());
+-    public static final Codec<DataComponentPatch> CODEC = Codec.<DataComponentPatch.PatchKey, Object>dispatchedMap(DataComponentPatch.PatchKey.CODEC, DataComponentPatch.PatchKey::valueCodec)
++    private static final Codec<DataComponentPatch> RAW_CODEC = Codec.<PatchKey, Object>dispatchedMap(DataComponentPatch.PatchKey.CODEC, DataComponentPatch.PatchKey::valueCodec)
+         .xmap(data -> {
+             if (data.isEmpty()) {
+                 return EMPTY;
+@@ -45,25 +59,40 @@ public final class DataComponentPatch {
+ 
+             return map;
+         });
++    // Scissors start - bound the work represented by every item component, including components nested inside lock predicates
++    public static final Codec<DataComponentPatch> CODEC = new Codec<>() {
++        @Override
++        public <T> DataResult<Pair<DataComponentPatch, T>> decode(final DynamicOps<T> ops, final T input) {
++            return DataComponentPatch.RAW_CODEC.decode(ops, sanitizeSerializedComponents(ops, input, "persistent decode"));
++        }
++
++        @Override
++        public <T> DataResult<T> encode(final DataComponentPatch input, final DynamicOps<T> ops, final T prefix) {
++            return DataComponentPatch.RAW_CODEC.encode(input.sanitizeOversized(ops, "persistent encode", false), ops, prefix);
++        }
++    };
++    // Scissors end - bound the work represented by every item component, including components nested inside lock predicates
+     public static final StreamCodec<RegistryFriendlyByteBuf, DataComponentPatch> STREAM_CODEC = createStreamCodec(new DataComponentPatch.CodecGetter() {
+         @Override
+         public <T> StreamCodec<RegistryFriendlyByteBuf, T> apply(final DataComponentType<T> type) {
+             return type.streamCodec().cast();
+         }
+-    });
++    }, false);
+     public static final StreamCodec<RegistryFriendlyByteBuf, DataComponentPatch> DELIMITED_STREAM_CODEC = createStreamCodec(
+         new DataComponentPatch.CodecGetter() {
+             @Override
+             public <T> StreamCodec<RegistryFriendlyByteBuf, T> apply(final DataComponentType<T> type) {
+-                StreamCodec<RegistryFriendlyByteBuf, T> original = type.streamCodec().cast();
+-                return original.apply(ByteBufCodecs.registryFriendlyLengthPrefixed(Integer.MAX_VALUE));
++                return type.streamCodec().cast();
+             }
+-        }
++        },
++        true
+     );
+     private static final String REMOVED_PREFIX = "!";
+     public final Reference2ObjectMap<DataComponentType<?>, Object> map;
+ 
+-    private static StreamCodec<RegistryFriendlyByteBuf, DataComponentPatch> createStreamCodec(final DataComponentPatch.CodecGetter codecGetter) {
++    private static StreamCodec<RegistryFriendlyByteBuf, DataComponentPatch> createStreamCodec(
++        final DataComponentPatch.CodecGetter codecGetter, final boolean delimited
++    ) {
+         return new StreamCodec<RegistryFriendlyByteBuf, DataComponentPatch>() {
+             @Override
+             public DataComponentPatch decode(final RegistryFriendlyByteBuf input) {
+@@ -74,33 +103,72 @@ public final class DataComponentPatch {
+                 }
+ 
+                 int expectedSize = positiveCount + negativeCount;
++                if (positiveCount < 0 || negativeCount < 0 || expectedSize < 0 || expectedSize > BuiltInRegistries.DATA_COMPONENT_TYPE.size()) {
++                    throw new DecoderException("Item component count " + expectedSize + " exceeds the registered component count");
++                }
+                 Reference2ObjectMap<DataComponentType<?>, Object> map = new Reference2ObjectArrayMap<>(Math.min(expectedSize, 65536));
++                Set<DataComponentType<?>> seenTypes = Sets.newIdentityHashSet();
++                boolean sanitizedDuringDecode = false;
+ 
+                 for (int i = 0; i < positiveCount; i++) {
+                     DataComponentType<?> type = DataComponentType.STREAM_CODEC.decode(input);
+-                    Object value = codecGetter.apply(type).decode(input);
++                    if (!seenTypes.add(type)) {
++                        throw new DecoderException("Duplicate item component " + BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type));
++                    }
++                    Object value;
++                    if (delimited) {
++                        int size = VarInt.read(input);
++                        if (size < 0 || size > input.readableBytes()) {
++                            throw new DecoderException("Invalid item component buffer size " + size);
++                        }
++                        if (size > maxUntrustedNetworkBytes(type)) {
++                            input.skipBytes(size);
++                            warnOversized(type, "untrusted network decode", "encoded byte count " + size);
++                            sanitizedDuringDecode = true;
++                            continue;
++                        }
++
++                        int index = input.readerIndex();
++                        RegistryFriendlyByteBuf componentInput = new RegistryFriendlyByteBuf(input.slice(index, size), input);
++                        input.readerIndex(index + size);
++                        value = codecGetter.apply(type).decode(componentInput);
++                    } else {
++                        value = codecGetter.apply(type).decode(input);
++                    }
+                     map.put(type, value);
+                 }
+ 
+                 for (int i = 0; i < negativeCount; i++) {
+                     DataComponentType<?> type = DataComponentType.STREAM_CODEC.decode(input);
++                    if (!seenTypes.add(type)) {
++                        throw new DecoderException("Duplicate item component " + BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type));
++                    }
+                     map.put(type, Removed.INSTANCE);
+                 }
+ 
+-                return new DataComponentPatch(map);
++                DynamicOps<io.papermc.paper.util.CountingOps.Value> countingOps = input.registryAccess()
++                    .createSerializationContext(dev.btc.core.security.item.ItemComponentLimits.current().countingOps());
++                DataComponentPatch decoded = new DataComponentPatch(map);
++                DataComponentPatch sanitized = decoded.sanitizeOversized(
++                    countingOps, delimited ? "untrusted network decode" : "network decode", true // BTCCore - decoding on the server is reading what a client sent
++                );
++                return sanitizedDuringDecode || sanitized != decoded ? sanitized.markSanitizedDuringDecode() : sanitized;
+             }
+ 
+             @Override
+             public void encode(final RegistryFriendlyByteBuf output, final DataComponentPatch patch) {
+-                if (patch.isEmpty()) {
++                DynamicOps<io.papermc.paper.util.CountingOps.Value> countingOps = output.registryAccess()
++                    .createSerializationContext(dev.btc.core.security.item.ItemComponentLimits.current().countingOps());
++                DataComponentPatch sanitizedPatch = patch.sanitizeOversized(countingOps, "network encode", false);
++                if (sanitizedPatch.isEmpty()) {
+                     output.writeVarInt(0);
+                     output.writeVarInt(0);
+                 } else {
+                     ObjectIterable<it.unimi.dsi.fastutil.objects.Reference2ObjectMap.Entry<DataComponentType<?>, Object>> fastEntries = Reference2ObjectMaps.fastIterable(
+-                        patch.map
++                        sanitizedPatch.map
+                     );
+                     // Paper start - data sanitization for items
+-                    final io.papermc.paper.util.sanitizer.ItemObfuscationSession itemObfuscationSession = patch.map.isEmpty()
++                    final io.papermc.paper.util.sanitizer.ItemObfuscationSession itemObfuscationSession = sanitizedPatch.map.isEmpty()
+                         ? null // Avoid thread local lookup of current session if it won't be needed anyway.
+                         : io.papermc.paper.util.sanitizer.ItemObfuscationSession.currentSession();
+                     // Paper end - data sanitization for items
+@@ -120,11 +188,11 @@ public final class DataComponentPatch {
+ 
+                     for (it.unimi.dsi.fastutil.objects.Reference2ObjectMap.Entry<DataComponentType<?>, Object> entry : fastEntries) {
+                         Object value = entry.getValue();
+-                        value = io.papermc.paper.util.sanitizer.ItemComponentSanitizer.override(itemObfuscationSession, entry.getKey(), value); // Paper - data sanitization for items
++                        value = io.papermc.paper.util.sanitizer.ItemComponentSanitizer.override(itemObfuscationSession, entry.getKey(), entry.getValue()); // Paper - data sanitization for items
+                         if (Removed.isNotRemoved(value)) {
+                             DataComponentType<?> type = entry.getKey();
+                             DataComponentType.STREAM_CODEC.encode(output, type);
+-                            this.encodeComponent(output, type, value);
++                            this.encodeComponent(output, type, value, delimited);
+                         }
+                     }
+ 
+@@ -137,10 +205,16 @@ public final class DataComponentPatch {
+                 }
+             }
+ 
+-            private <T> void encodeComponent(final RegistryFriendlyByteBuf output, final DataComponentType<T> type, final Object value) {
++            private <T> void encodeComponent(
++                final RegistryFriendlyByteBuf output, final DataComponentType<T> type, final Object value, final boolean delimited
++            ) {
+                 // Paper start - codec errors of random anonymous classes are useless
+                 try {
+-                    codecGetter.apply(type).encode(output, (T)value);
++                    StreamCodec<RegistryFriendlyByteBuf, T> codec = codecGetter.apply(type).cast();
++                    if (delimited) {
++                        codec = codec.apply(ByteBufCodecs.registryFriendlyLengthPrefixed(maxUntrustedNetworkBytes(type)));
++                    }
++                    codec.encode(output, (T)value);
+                 } catch (final Exception e) {
+                     throw new RuntimeException("Error encoding component " + type, e);
+                 }
+@@ -149,8 +223,177 @@ public final class DataComponentPatch {
+         };
+     }
+ 
++    // Scissors start - eliminate oversized item components at every serialization boundary
++    private static <T> T sanitizeSerializedComponents(final DynamicOps<T> ops, final T input, final String source) {
++        Optional<MapLike<T>> mapResult = ops.getMap(input).result();
++        if (mapResult.isEmpty()) {
++            return input;
++        }
++
++        int maximumEntries = Math.max(1, BuiltInRegistries.DATA_COMPONENT_TYPE.size());
++        java.util.List<Pair<T, T>> entries = mapResult.get().entries().limit((long)maximumEntries + 1).toList();
++        if (entries.size() > maximumEntries) {
++            warnOversized(null, source, "component count exceeds " + maximumEntries);
++            return ops.emptyMap();
++        }
++
++        T result = input;
++        long patchNodes = 0;
++        long patchStringChars = 0;
++        for (Pair<T, T> entry : entries) {
++            Optional<String> keyResult = ops.getStringValue(entry.getFirst()).result();
++            if (keyResult.isEmpty() || keyResult.get().startsWith(REMOVED_PREFIX)) {
++                continue;
++            }
++
++            final DataComponentType<?> keyType = componentType(keyResult.get());
++            final io.papermc.paper.util.CountingOps.Value complexity;
++            try {
++                complexity = ops.convertTo(dev.btc.core.security.item.ItemComponentLimits.current().countingOps(keyType), entry.getSecond());
++            } catch (final DecoderException | ArithmeticException exception) {
++                result = ops.remove(result, keyResult.get());
++                warnOversized(keyType, source, exception.getMessage());
++                continue;
++            }
++
++            if (keyType != null && dev.btc.core.security.item.ItemComponentLimits.isCarrier(keyType)) {
++                continue; // BTCCore - a carrier has its own limit and is not part of the total of the item
++            }
++            long nextPatchNodes = patchNodes + complexity.nodes();
++            long nextPatchStringChars = patchStringChars + complexity.stringChars();
++            if (nextPatchNodes > dev.btc.core.security.item.ItemComponentLimits.current().maxNodesPerItem() || nextPatchStringChars > dev.btc.core.security.item.ItemComponentLimits.current().maxStringChars()) {
++                result = ops.remove(result, keyResult.get());
++                warnOversized(keyType, source, "total item component budget exceeded");
++            } else {
++                patchNodes = nextPatchNodes;
++                patchStringChars = nextPatchStringChars;
++            }
++        }
++        return result;
++    }
++
++    // BTCCore - failClosed: what a client sent and the persistent codec cannot write is removed; what the server built is left to the real encoder
++    private DataComponentPatch sanitizeOversized(final DynamicOps<?> contextOps, final String source, final boolean failClosed) {
++        if (this.map.isEmpty()) {
++            return this;
++        }
++
++        Reference2ObjectMap<DataComponentType<?>, Object> sanitized = new Reference2ObjectArrayMap<>(this.map.size());
++        long patchNodes = 0;
++        long patchStringChars = 0;
++        boolean changed = false;
++        for (Entry<DataComponentType<?>, Object> entry : Reference2ObjectMaps.fastIterable(this.map)) {
++            Object value = entry.getValue();
++            if (Removed.isRemoved(value)) {
++                sanitized.put(entry.getKey(), value);
++                continue;
++            }
++            if (entry.getKey().isTransient()) {
++                sanitized.put(entry.getKey(), value);
++                continue;
++            }
++            final io.papermc.paper.util.CountingOps.Value complexity;
++            try {
++                complexity = encodeComplexity(contextOps, entry.getKey(), value);
++            } catch (final DecoderException | ArithmeticException exception) {
++                changed = true;
++                warnOversized(entry.getKey(), source, exception.getMessage());
++                continue;
++            }
++
++            if (complexity == null) {
++                if (failClosed) {
++                    // BTCCore - the component was not measured, so it must not pass: the codec that stores it refuses it too (the chunk or the player holding it would fail to save).
++                    changed = true;
++                    warnOversized(entry.getKey(), source, "the persistent codec cannot encode it");
++                    continue;
++                }
++                // Leave unrelated codec errors to the real encoder so they are not mistaken for exploit sanitation.
++                sanitized.put(entry.getKey(), value);
++                continue;
++            }
++
++            if (dev.btc.core.security.item.ItemComponentLimits.isCarrier(entry.getKey())) {
++                sanitized.put(entry.getKey(), value); // BTCCore - a carrier has its own limit and is not part of the total of the item
++                continue;
++            }
++            long nextPatchNodes = patchNodes + complexity.nodes();
++            long nextPatchStringChars = patchStringChars + complexity.stringChars();
++            if (nextPatchNodes > dev.btc.core.security.item.ItemComponentLimits.current().maxNodesPerItem() || nextPatchStringChars > dev.btc.core.security.item.ItemComponentLimits.current().maxStringChars()) {
++                changed = true;
++                warnOversized(entry.getKey(), source, "total item component budget exceeded");
++                continue;
++            }
++            patchNodes = nextPatchNodes;
++            patchStringChars = nextPatchStringChars;
++            sanitized.put(entry.getKey(), value);
++        }
++        return changed ? (sanitized.isEmpty() ? EMPTY : new DataComponentPatch(sanitized)) : this;
++    }
++
++    @SuppressWarnings({"rawtypes", "unchecked"})
++    private static io.papermc.paper.util.CountingOps.@Nullable Value encodeComplexity(
++        final DynamicOps<?> contextOps, final DataComponentType<?> type, final Object value
++    ) {
++        DynamicOps<io.papermc.paper.util.CountingOps.Value> countingOps = contextOps instanceof RegistryOps<?> registryOps
++            ? ((RegistryOps)registryOps).withParent(dev.btc.core.security.item.ItemComponentLimits.current().countingOps(type))
++            : dev.btc.core.security.item.ItemComponentLimits.current().countingOps(type);
++        DataResult<io.papermc.paper.util.CountingOps.Value> encoded = ((Codec)type.codecOrThrow()).encodeStart(countingOps, value);
++        return encoded.result().orElse(null);
++    }
++
++    private static int maxUntrustedNetworkBytes(final DataComponentType<?> type) {
++        Identifier id = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type);
++        if (id != null && (id.getPath().equals("written_book_content") || id.getPath().equals("writable_book_content"))) {
++            return dev.btc.core.security.item.ItemComponentLimits.current().untrustedMaxBookBytes();
++        }
++        return (dev.btc.core.security.item.ItemComponentLimits.isCarrier(type) ? dev.btc.core.security.item.ItemComponentLimits.current().untrustedMaxCarrierBytes() : dev.btc.core.security.item.ItemComponentLimits.current().untrustedMaxBytes());
++    }
++
++    private static @Nullable DataComponentType<?> componentType(final String key) {
++        String normalized = key.startsWith(REMOVED_PREFIX) ? key.substring(REMOVED_PREFIX.length()) : key;
++        Identifier id = Identifier.tryParse(normalized);
++        return id == null ? null : BuiltInRegistries.DATA_COMPONENT_TYPE.getValue(id);
++    }
++
++    private static void warnOversized(final @Nullable DataComponentType<?> type, final String source, final @Nullable String reason) {
++        long now = System.nanoTime();
++        long next = NEXT_OVERSIZED_WARNING_NANOS.get();
++        if (now < next || !NEXT_OVERSIZED_WARNING_NANOS.compareAndSet(next, now + TimeUnit.SECONDS.toNanos(1))) {
++            return;
++        }
++
++        Identifier id = type == null ? null : BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type);
++        LOGGER.warn(
++            "Discarded oversized item component {} during {}: {} (limits: {} nodes/component, {} nodes/item, depth {}, {} string characters)",
++            id == null ? "<unknown>" : id,
++            source,
++            reason == null ? "complexity limit exceeded" : reason,
++            dev.btc.core.security.item.ItemComponentLimits.current().maxNodesPerComponent(),
++            dev.btc.core.security.item.ItemComponentLimits.current().maxNodesPerItem(),
++            dev.btc.core.security.item.ItemComponentLimits.current().maxDepth(),
++            dev.btc.core.security.item.ItemComponentLimits.current().maxStringChars()
++        );
++    }
++    // Scissors end - eliminate oversized item components at every serialization boundary
++
++    private final boolean sanitizedDuringDecode;
++
+     DataComponentPatch(final Reference2ObjectMap<DataComponentType<?>, Object> map) {
++        this(map, false);
++    }
++
++    private DataComponentPatch(final Reference2ObjectMap<DataComponentType<?>, Object> map, final boolean sanitizedDuringDecode) {
+         this.map = map;
++        this.sanitizedDuringDecode = sanitizedDuringDecode;
++    }
++
++    private DataComponentPatch markSanitizedDuringDecode() {
++        return this.sanitizedDuringDecode ? this : new DataComponentPatch(this.map, true);
++    }
++
++    public boolean wasSanitizedDuringDecode() {
++        return this.sanitizedDuringDecode;
+     }
+ 
+     public static DataComponentPatch.Builder builder() {
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index bb6b9f52eae034e5eed2b03141a3cb07b135429d..7de0a0998f7117163b29b7ee255cb13d0dfa4a2f 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -3689,6 +3689,18 @@ public class ServerGamePacketListenerImpl
+                     LOGGER.warn("Player {} was dropping items too fast in creative mode, ignoring.", this.player.getPlainTextName());
+                 }
+             }
++            // BTCCore start - Scissors-ASP 3090705722: force the client to match the server after a component of its item was stripped
++            // The client applied its own item when it loaded a saved toolbar; broadcastChanges() does not resend the slot because
++            // setRemoteSlot() already marked it as synced, so the server's real content of the slot is pushed explicitly.
++            if (validSlot && packet.itemStack().wereComponentsSanitizedDuringDecode()) {
++                this.player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
++                    this.player.inventoryMenu.containerId,
++                    this.player.inventoryMenu.incrementStateId(),
++                    packet.slotNum(),
++                    this.player.inventoryMenu.getSlot(packet.slotNum()).getItem()
++                ));
++            }
++            // BTCCore end
+         }
+     }
+ 
+diff --git a/net/minecraft/world/item/ItemStack.java b/net/minecraft/world/item/ItemStack.java
+index 72ec32896ff070fc645df05cc78537a2c5bff9a8..8d8e276c102ef053564864ae46ac210b8163770e 100644
+--- a/net/minecraft/world/item/ItemStack.java
++++ b/net/minecraft/world/item/ItemStack.java
+@@ -157,6 +157,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+     @Deprecated
+     private @Nullable Holder<Item> item;
+     private PatchedDataComponentMap components;
++    private boolean componentsSanitizedDuringDecode; // BTCCore - Scissors-ASP 3090705722: the creative handler corrects the client when a component was stripped
+ 
+     public static DataResult<ItemStack> validateStrict(final ItemStack itemStack) {
+         DataResult<?> result = validateComponents(itemStack.getComponents());
+@@ -269,6 +270,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+ 
+     public ItemStack(final Holder<Item> item, final int count, final DataComponentPatch components) {
+         this(item, count, PatchedDataComponentMap.fromPatch(item.components(), components));
++        this.componentsSanitizedDuringDecode = components.wasSanitizedDuringDecode(); // BTCCore - Scissors-ASP 3090705722
+     }
+ 
+     private ItemStack(final Holder<Item> item, final int count, final PatchedDataComponentMap components) {
+@@ -282,6 +284,11 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+         this.components = new PatchedDataComponentMap(DataComponentMap.EMPTY);
+     }
+ 
++    // BTCCore - Scissors-ASP 3090705722: the client holds its own copy of an item it sent from a saved toolbar, with the component that was stripped
++    public boolean wereComponentsSanitizedDuringDecode() {
++        return this.componentsSanitizedDuringDecode;
++    }
++
+     private static DataResult<?> validateComponents(final DataComponentMap components) {
+         if (components.has(DataComponents.MAX_DAMAGE) && components.getOrDefault(DataComponents.MAX_STACK_SIZE, 1) > 1) {
+             return DataResult.error(() -> "Item cannot be both damageable and stackable");

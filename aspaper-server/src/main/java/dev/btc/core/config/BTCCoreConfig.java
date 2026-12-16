@@ -410,6 +410,18 @@ public final class BTCCoreConfig {
     // ceiling): higher than cpsLimitMax so jitter is not punished, but finite so a flood is.
     public static int cpsLimitMiningMax = 30;
 
+    // Item components: the work the codecs of the components of an item may be asked to do (Scissors-ASP 3090705722).
+    public static boolean itemComponentsEnabled = true;
+    public static int itemComponentsMaxDepth = 32;
+    public static int itemComponentsMaxNodesPerComponent = 16_384;
+    public static int itemComponentsMaxNodesPerItem = 65_536;
+    public static int itemComponentsMaxStringChars = 262_144;
+    public static int itemComponentsUntrustedMaxBytes = 65_536;
+    public static int itemComponentsUntrustedMaxBookBytes = 262_144;
+    public static int itemComponentsMaxNodesPerCarrier = 262_144;
+    public static int itemComponentsMaxStringCharsPerCarrier = 4_194_304;
+    public static int itemComponentsUntrustedMaxCarrierBytes = 1_048_576;
+
     // === QUALITY OF LIFE ===
     public static boolean asyncTabCompleteEnabled = true;
     public static boolean joinQueueEnabled = false;
@@ -806,6 +818,11 @@ public final class BTCCoreConfig {
         return config.getBoolean(path, config.getBoolean(path));
     }
 
+    /** A limit that is not above zero would erase every component: it reads as the default. */
+    private static int positive(int value, int def) {
+        return value > 0 ? value : def;
+    }
+
     private static int getInt(String path, int def) {
         config.addDefault(path, def);
         return config.getInt(path, config.getInt(path));
@@ -1139,6 +1156,22 @@ public final class BTCCoreConfig {
         cpsLimitEnabled = getBoolean("security.cps-limit.enabled", true);
         cpsLimitMax = getInt("security.cps-limit.max", 20);
         cpsLimitMiningMax = getInt("security.cps-limit.mining-max", 30);
+
+        itemComponentsEnabled = getBoolean("security.item-components.enabled", true);
+        itemComponentsMaxDepth = positive(getInt("security.item-components.max-depth", 32), 32);
+        itemComponentsMaxNodesPerComponent = positive(getInt("security.item-components.max-nodes-per-component", 16_384), 16_384);
+        itemComponentsMaxNodesPerItem = positive(getInt("security.item-components.max-nodes-per-item", 65_536), 65_536);
+        itemComponentsMaxStringChars = positive(getInt("security.item-components.max-string-chars", 262_144), 262_144);
+        itemComponentsUntrustedMaxBytes = positive(getInt("security.item-components.untrusted-max-bytes", 65_536), 65_536);
+        itemComponentsUntrustedMaxBookBytes = positive(getInt("security.item-components.untrusted-max-book-bytes", 262_144), 262_144);
+        itemComponentsMaxNodesPerCarrier = positive(getInt("security.item-components.max-nodes-per-carrier", 262_144), 262_144);
+        itemComponentsMaxStringCharsPerCarrier = positive(getInt("security.item-components.max-string-chars-per-carrier", 4_194_304), 4_194_304);
+        itemComponentsUntrustedMaxCarrierBytes = positive(getInt("security.item-components.untrusted-max-carrier-bytes", 1_048_576), 1_048_576);
+        dev.btc.core.security.item.ItemComponentLimits.configure(itemComponentsEnabled
+            ? new dev.btc.core.security.item.ItemComponentLimits(itemComponentsMaxDepth, itemComponentsMaxNodesPerComponent, itemComponentsMaxNodesPerItem,
+                itemComponentsMaxStringChars, itemComponentsUntrustedMaxBytes, itemComponentsUntrustedMaxBookBytes,
+                itemComponentsMaxNodesPerCarrier, itemComponentsMaxStringCharsPerCarrier, itemComponentsUntrustedMaxCarrierBytes)
+            : dev.btc.core.security.item.ItemComponentLimits.UNBOUNDED);
 
         // QoL
         asyncTabCompleteEnabled = getBoolean("qol.async-tab-complete", true);
