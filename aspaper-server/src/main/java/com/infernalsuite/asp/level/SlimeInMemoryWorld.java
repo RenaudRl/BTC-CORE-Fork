@@ -296,6 +296,8 @@ public class SlimeInMemoryWorld implements SlimeWorld, SlimeWorldInstance {
         // Bukkit stores the relevant tag as a tag with the key "BukkitValues" in the tag we supply to it
         var adventureTag = Converter.convertTag(newContainer.toTagCompound());
         world.getExtraData().put("BukkitValues", adventureTag);
+        // BTC-CORE (6.5): the level data is made anew at each load; without this the game time starts at 0 again.
+        dev.btc.core.slime.WorldGameTime.store(world.getExtraData(), this.instance.getGameTime());
 
         return new SkeletonSlimeWorld(world.getName(),
                 world.getLoader(),

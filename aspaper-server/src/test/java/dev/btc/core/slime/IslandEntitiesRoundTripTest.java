@@ -820,6 +820,95 @@ class IslandEntitiesRoundTripTest {
         assertEquals(reset + 2, EntitySaveFailures.blockEntitiesResetCount(), "every failure is counted");
     }
 
+    // ------------------------------------------------------------------ 6.5: the game time of the island
+
+    /**
+     * Every Slime world used to wake up at game time 0. A villager keeps the game time of its last restock, so on an island that
+     * had run for a while that time was in the future of the world, and nothing restocked until the clock caught up.
+     */
+    @Test
+    void a_villager_of_a_reloaded_island_wakes_up_in_the_game_time_its_restock_time_belongs_to() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+        long savedTime = RESTOCK_TIME + 20_000L; // more than half a day after the last restock: the villager restocks again
+        when(island.level.getGameTime()).thenReturn(savedTime);
+        island.unload();
+        Island reread = island.writeAndReadBack("island");
+
+        net.minecraft.world.level.storage.PrimaryLevelData data = newLevelData("island");
+        WorldGameTime.restore(reread.world, data); // what SlimeNMSBridgeImpl does for the level data of a world it loads
+        when(reread.level.getGameTime()).thenAnswer(call -> data.getGameTime());
+        Villager villager = (Villager) reread.load(reread.level).stream()
+            .filter(entity -> entity.getUUID().equals(scene.villager().getUUID())).findFirst().orElseThrow();
+
+        assertEquals(savedTime, data.getGameTime(), "the island wakes up at the game time it was saved at");
+        assertTrue(villager.level().getGameTime() > restockTime(villager) + 12_000L,
+            "the clock is past the last restock of the villager (" + restockTime(villager) + "): it is a new day for it");
+    }
+
+    @Test
+    void a_world_saved_before_the_game_time_was_kept_wakes_up_at_zero_as_it_always_did() throws Exception {
+        net.minecraft.world.level.storage.PrimaryLevelData data = newLevelData("island");
+        SlimeWorld old = SlimeFixtures.world(new SlimePropertyMap());
+
+        WorldGameTime.restore(old, data);
+        assertEquals(0L, data.getGameTime());
+
+        old.getExtraData().put(WorldGameTime.EXTRA_KEY, StringBinaryTag.stringBinaryTag("not a time")); // damaged or foreign data is no reason to fail
+        WorldGameTime.restore(old, data);
+        assertEquals(0L, data.getGameTime());
+    }
+
+    /**
+     * The scheduled ticks of a chunk are saved as delays (6 ticks from now), and become trigger times when the chunk is
+     * registered in the level, from the game time the level has by then: restoring the clock does not move them.
+     */
+    @Test
+    void the_scheduled_ticks_of_a_chunk_keep_their_delay_whatever_the_game_time_the_island_wakes_up_with() throws Exception {
+        BlockPos pos = new BlockPos(CHUNK_X * 16 + 1, 64, CHUNK_Z * 16 + 1);
+        net.kyori.adventure.nbt.ListBinaryTag ticks = com.infernalsuite.asp.level.chunk.SlimeChunkConverter.convertSavedBlockTicks(
+            List.of(new net.minecraft.world.ticks.SavedTick<>(net.minecraft.world.level.block.Blocks.REPEATER, pos, 6,
+                net.minecraft.world.ticks.TickPriority.NORMAL)));
+        SlimePropertyMap properties = new SlimePropertyMap();
+        properties.setValue(SlimeProperties.SAVE_BLOCK_TICKS, true);
+        com.infernalsuite.asp.api.world.SlimeChunk stored = SlimeFixtures.chunk(CHUNK_X, CHUNK_Z)
+            .sections(SlimeFixtures.stoneSection()).blockTicks(ticks).build();
+        Island island = new Island("island", SlimeFixtures.world(properties, stored));
+        stubLevelForBlocks(island);
+
+        LevelChunk served;
+        try (MockedStatic<net.minecraft.server.MinecraftServer> server = serverWithRegistries()) {
+            served = island.loadChunkData();
+        }
+        long wakesUpAt = RESTOCK_TIME + 20_000L;
+        served.unpackTicks(wakesUpAt); // what the level does when the chunk is registered in it
+        List<net.minecraft.world.ticks.SavedTick<net.minecraft.world.level.block.Block>> packed =
+            ((net.minecraft.world.ticks.LevelChunkTicks<net.minecraft.world.level.block.Block>) served.getBlockTicks()).pack(wakesUpAt);
+
+        assertEquals(1, packed.size(), "the scheduled tick is there");
+        assertEquals(6, packed.get(0).delay(), "still 6 ticks from the time the island woke up at");
+    }
+
+    private static net.minecraft.world.level.storage.PrimaryLevelData newLevelData(String name) {
+        net.minecraft.world.level.LevelSettings settings = new net.minecraft.world.level.LevelSettings(name,
+            net.minecraft.world.level.GameType.SURVIVAL, new net.minecraft.world.level.LevelSettings.DifficultySettings(Difficulty.NORMAL, false, false),
+            true, net.minecraft.world.level.WorldDataConfiguration.DEFAULT);
+        return new net.minecraft.world.level.storage.PrimaryLevelData(settings, net.minecraft.world.level.storage.PrimaryLevelData.SpecialWorldProperty.FLAT,
+            com.mojang.serialization.Lifecycle.stable());
+    }
+
+    /** The height of an overworld and what the chunk converter reads to decode blocks. */
+    private static void stubLevelForBlocks(Island island) throws ReflectiveOperationException {
+        when(island.level.getMinY()).thenReturn(-64);
+        when(island.level.getHeight()).thenReturn(384);
+        when(island.level.getMinSectionY()).thenReturn(-4);
+        when(island.level.getMaxSectionY()).thenReturn(19);
+        when(island.level.getSectionsCount()).thenReturn(24);
+        when(island.level.palettedContainerFactory()).thenReturn(net.minecraft.world.level.chunk.PalettedContainerFactory.create(registries));
+        setField(net.minecraft.world.level.Level.class, island.level, "chunkPacketBlockController",
+            io.papermc.paper.antixray.ChunkPacketBlockController.NO_OPERATION_INSTANCE);
+    }
+
     // ------------------------------------------------------------------ what survives
 
     private static void assertSurvived(Scene scene, List<Entity> reloaded) throws Exception {

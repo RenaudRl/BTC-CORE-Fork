@@ -223,6 +223,7 @@ public class SlimeNMSBridgeImpl implements SlimeNMSBridge {
         data.checkName(worldName);
         data.setModdedInfo(mcServer.getServerModName(), mcServer.getModdedStatus().shouldReportAsModified());
         data.setInitialized(true);
+        dev.btc.core.slime.WorldGameTime.restore(world, data); // BTC-CORE (6.5): not back to game time 0 at each load
 
         return data;
     }
