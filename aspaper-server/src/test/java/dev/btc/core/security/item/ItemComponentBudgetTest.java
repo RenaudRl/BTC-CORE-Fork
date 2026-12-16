@@ -16,7 +16,8 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.IntArrayTag;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
@@ -60,7 +61,7 @@ class ItemComponentBudgetTest {
     void the_same_limit_applies_to_any_persistent_component_not_only_the_lock() {
         RegistryOps<Tag> ops = RegistryHelper.registryAccess().createSerializationContext(NbtOps.INSTANCE);
         CompoundTag customData = new CompoundTag();
-        customData.put("attacker_chosen_list", new IntArrayTag(IntStream.range(0, EXPLOIT_LIST_SIZE).toArray()));
+        customData.put("attacker_chosen_list", intList(EXPLOIT_LIST_SIZE));
         CompoundTag components = new CompoundTag();
         components.put("minecraft:custom_data", customData);
         components.putInt("minecraft:repair_cost", 7);
@@ -223,9 +224,21 @@ class ItemComponentBudgetTest {
         assertTrue(patch.get(DataComponentMap.EMPTY, type) == null, "the component " + type + " must be removed");
     }
 
+    /**
+     * A list with one tag per element, the shape of the reported item. Not an IntArrayTag: since 7.11 a primitive array
+     * counts by slices of 1024 elements (see {@code PrimitiveArrayBudgetTest}), only a list costs a node per element.
+     */
+    private static ListTag intList(int size) {
+        ListTag list = new ListTag();
+        for (int i = 0; i < size; i++) {
+            list.add(IntTag.valueOf(i));
+        }
+        return list;
+    }
+
     private static CompoundTag componentsWithOversizedLock() {
         CompoundTag customModelData = new CompoundTag();
-        customModelData.put("colors", new IntArrayTag(IntStream.range(0, EXPLOIT_LIST_SIZE).toArray()));
+        customModelData.put("colors", intList(EXPLOIT_LIST_SIZE));
         CompoundTag expectedComponents = new CompoundTag();
         expectedComponents.put("minecraft:custom_model_data", customModelData);
         CompoundTag lock = new CompoundTag();

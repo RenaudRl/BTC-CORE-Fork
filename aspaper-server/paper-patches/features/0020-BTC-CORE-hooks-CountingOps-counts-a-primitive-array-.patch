@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 10:36:46 +0100
+Subject: [PATCH] BTC-CORE hooks: CountingOps counts a primitive array by
+ slices (7.11)
+
+Follow-up of the port of ScissorsMC/Scissors-ASP 3090705722 (GPL-3.0). A byte[], int[] or long[] cost a node per element, so a custom_data over 16 384 bytes (a plugin PDC, a serialized backpack) lost its whole component. It now costs a node and one more for every 1024 elements; its size is left to the byte limits.
+
+diff --git a/src/main/java/io/papermc/paper/util/CountingOps.java b/src/main/java/io/papermc/paper/util/CountingOps.java
+index 9e17ebae524a34f838e448a1feeb230d99622ce2..d4aa675246659e3294272acb4482cbe8f7f27201 100644
+--- a/src/main/java/io/papermc/paper/util/CountingOps.java
++++ b/src/main/java/io/papermc/paper/util/CountingOps.java
+@@ -259,8 +259,13 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+         return value;
+     }
+ 
++    // BTCCore - a byte[], int[] or long[] is one value, not one node per element: it costs a node and one more for every
++    // PRIMITIVE_ARRAY_SLICE elements. Counting every element removed a custom_data (a plugin PDC, a serialized backpack)
++    // of more than 16 384 bytes in silence; the size of an array is left to the byte limits, which are the ones that know it.
++    public static final int PRIMITIVE_ARRAY_SLICE = 1024;
++
+     private Value primitiveList(final long elements) {
+-        final Value value = new Value(Value.Kind.PRIMITIVE, 0, Math.addExact(elements, 1), 0);
++        final Value value = new Value(Value.Kind.PRIMITIVE, 0, Math.addExact(elements / PRIMITIVE_ARRAY_SLICE, 1), 0);
+         this.checkBudget(value);
+         return value;
+     }

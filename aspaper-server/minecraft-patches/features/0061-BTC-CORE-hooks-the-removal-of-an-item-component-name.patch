@@ -1,0 +1,381 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 10:36:46 +0100
+Subject: [PATCH] BTC-CORE hooks: the removal of an item component names its
+ item and holder, and the heaviest component goes first (7.11)
+
+Follow-up of the port of ScissorsMC/Scissors-ASP 3090705722 (GPL-3.0). When the components of an item together are over max-nodes-per-item or max-string-chars, the heaviest component is removed first (ties: most string characters, then registry key) at the persistent decode and encode, instead of the last one in the order of the map. The warning for a removed component says the item, the component, how much it weighs and, where a codec knows it, whose item it is: an entity (player, mob) or block entity being saved or loaded, a player connection being encoded or decoded. ItemStack and ItemStackTemplate set the item while their components are read or written. DataComponentPatch.sanitizedForNetworkEncode is the sanitation step of the network encode, as a method.
+
+diff --git a/net/minecraft/core/component/DataComponentPatch.java b/net/minecraft/core/component/DataComponentPatch.java
+index 79c45067c2f49cf6df46cce9ae4700a0797f60f9..9d634e431d6eeb9a1d512193d7372f3391fc6005 100644
+--- a/net/minecraft/core/component/DataComponentPatch.java
++++ b/net/minecraft/core/component/DataComponentPatch.java
+@@ -159,9 +159,7 @@ public final class DataComponentPatch {
+ 
+             @Override
+             public void encode(final RegistryFriendlyByteBuf output, final DataComponentPatch patch) {
+-                DynamicOps<io.papermc.paper.util.CountingOps.Value> countingOps = output.registryAccess()
+-                    .createSerializationContext(dev.btc.core.security.item.ItemComponentLimits.current().countingOps());
+-                DataComponentPatch sanitizedPatch = patch.sanitizeOversized(countingOps, "network encode", false);
++                DataComponentPatch sanitizedPatch = patch.sanitizedForNetworkEncode(output.registryAccess());
+                 if (sanitizedPatch.isEmpty()) {
+                     output.writeVarInt(0);
+                     output.writeVarInt(0);
+@@ -240,8 +238,7 @@ public final class DataComponentPatch {
+         }
+ 
+         T result = input;
+-        long patchNodes = 0;
+-        long patchStringChars = 0;
++        java.util.List<dev.btc.core.security.item.ItemBudgetSelection.Weighted<String>> weighted = new java.util.ArrayList<>();
+         for (Pair<T, T> entry : entries) {
+             Optional<String> keyResult = ops.getStringValue(entry.getFirst()).result();
+             if (keyResult.isEmpty() || keyResult.get().startsWith(REMOVED_PREFIX)) {
+@@ -264,19 +261,30 @@ public final class DataComponentPatch {
+             if (keyType != null && dev.btc.core.security.item.ItemComponentLimits.isCarrier(keyType)) {
+                 continue; // BTCCore - a carrier has its own limit and is not part of the total of the item
+             }
+-            long nextPatchNodes = patchNodes + complexity.nodes();
+-            long nextPatchStringChars = patchStringChars + complexity.stringChars();
+-            if (nextPatchNodes > dev.btc.core.security.item.ItemComponentLimits.current().maxNodesPerItem() || nextPatchStringChars > dev.btc.core.security.item.ItemComponentLimits.current().maxStringChars()) {
+-                result = ops.remove(result, keyResult.get());
+-                warnOversized(keyType, source, "total item component budget exceeded");
+-            } else {
+-                patchNodes = nextPatchNodes;
+-                patchStringChars = nextPatchStringChars;
+-            }
++            weighted.add(new dev.btc.core.security.item.ItemBudgetSelection.Weighted<>(keyResult.get(), keyResult.get(), complexity.nodes(), complexity.stringChars()));
++        }
++        // BTCCore - the components together are over the total of the item: the heaviest go first, not the last in the order of the map
++        dev.btc.core.security.item.ItemComponentLimits limits = dev.btc.core.security.item.ItemComponentLimits.current();
++        for (dev.btc.core.security.item.ItemBudgetSelection.Weighted<String> over : dev.btc.core.security.item.ItemBudgetSelection.overBudget(weighted, limits.maxNodesPerItem(), limits.maxStringChars())) {
++            result = ops.remove(result, over.key());
++            warnOversized(componentType(over.key()), source, totalExceeded(over));
+         }
+         return result;
+     }
+ 
++    private static String totalExceeded(final dev.btc.core.security.item.ItemBudgetSelection.Weighted<?> over) {
++        dev.btc.core.security.item.ItemComponentLimits limits = dev.btc.core.security.item.ItemComponentLimits.current();
++        return "the components of the item together are over " + limits.maxNodesPerItem() + " nodes or " + limits.maxStringChars()
++            + " string characters, this one is the heaviest left: " + over.nodes() + " nodes, " + over.stringChars() + " string characters";
++    }
++
++    /** BTCCore - the patch as it is written to a client: the components over the budget are left out, the rest is this patch. */
++    public DataComponentPatch sanitizedForNetworkEncode(final net.minecraft.core.RegistryAccess registryAccess) {
++        DynamicOps<io.papermc.paper.util.CountingOps.Value> countingOps = registryAccess
++            .createSerializationContext(dev.btc.core.security.item.ItemComponentLimits.current().countingOps());
++        return this.sanitizeOversized(countingOps, "network encode", false);
++    }
++
+     // BTCCore - failClosed: what a client sent and the persistent codec cannot write is removed; what the server built is left to the real encoder
+     private DataComponentPatch sanitizeOversized(final DynamicOps<?> contextOps, final String source, final boolean failClosed) {
+         if (this.map.isEmpty()) {
+@@ -284,8 +292,7 @@ public final class DataComponentPatch {
+         }
+ 
+         Reference2ObjectMap<DataComponentType<?>, Object> sanitized = new Reference2ObjectArrayMap<>(this.map.size());
+-        long patchNodes = 0;
+-        long patchStringChars = 0;
++        java.util.List<dev.btc.core.security.item.ItemBudgetSelection.Weighted<DataComponentType<?>>> weighted = new java.util.ArrayList<>();
+         boolean changed = false;
+         for (Entry<DataComponentType<?>, Object> entry : Reference2ObjectMaps.fastIterable(this.map)) {
+             Object value = entry.getValue();
+@@ -329,17 +336,17 @@ public final class DataComponentPatch {
+                 sanitized.put(entry.getKey(), value); // BTCCore - a carrier has its own limit and is not part of the total of the item
+                 continue;
+             }
+-            long nextPatchNodes = patchNodes + complexity.nodes();
+-            long nextPatchStringChars = patchStringChars + complexity.stringChars();
+-            if (nextPatchNodes > dev.btc.core.security.item.ItemComponentLimits.current().maxNodesPerItem() || nextPatchStringChars > dev.btc.core.security.item.ItemComponentLimits.current().maxStringChars()) {
+-                changed = true;
+-                warnOversized(entry.getKey(), source, "total item component budget exceeded");
+-                continue;
+-            }
+-            patchNodes = nextPatchNodes;
+-            patchStringChars = nextPatchStringChars;
++            Identifier typeId = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(entry.getKey());
++            weighted.add(new dev.btc.core.security.item.ItemBudgetSelection.Weighted<>(entry.getKey(), typeId == null ? "" : typeId.toString(), complexity.nodes(), complexity.stringChars()));
+             sanitized.put(entry.getKey(), value);
+         }
++        // BTCCore - the components together are over the total of the item: the heaviest go first, not the last in the order of the map
++        dev.btc.core.security.item.ItemComponentLimits limits = dev.btc.core.security.item.ItemComponentLimits.current();
++        for (dev.btc.core.security.item.ItemBudgetSelection.Weighted<DataComponentType<?>> over : dev.btc.core.security.item.ItemBudgetSelection.overBudget(weighted, limits.maxNodesPerItem(), limits.maxStringChars())) {
++            changed = true;
++            sanitized.remove(over.key());
++            warnOversized(over.key(), source, totalExceeded(over));
++        }
+         return changed ? (sanitized.isEmpty() ? EMPTY : new DataComponentPatch(sanitized)) : this;
+     }
+ 
+@@ -391,11 +398,15 @@ public final class DataComponentPatch {
+         }
+ 
+         Identifier id = type == null ? null : BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type);
++        // BTCCore - 7.11: which item and whose it was, so the admin can find the owner of what was cut out (the holder is only known where a codec set it)
++        String holder = dev.btc.core.security.item.ItemSanitationContext.describeHolder();
+         LOGGER.warn(
+-            "Discarded oversized item component {} during {}: {} (limits: {} nodes/component, {} nodes/item, depth {}, {} string characters)",
++            "Discarded oversized item component {} of item {} during {}: {}{} (limits: {} nodes/component, {} nodes/item, depth {}, {} string characters)",
+             id == null ? "<unknown>" : id,
++            dev.btc.core.security.item.ItemSanitationContext.describeItem(),
+             source,
+             reason == null ? "complexity limit exceeded" : reason,
++            holder == null ? "" : ", held by " + holder,
+             dev.btc.core.security.item.ItemComponentLimits.current().maxNodesPerComponent(),
+             dev.btc.core.security.item.ItemComponentLimits.current().maxNodesPerItem(),
+             dev.btc.core.security.item.ItemComponentLimits.current().maxDepth(),
+diff --git a/net/minecraft/network/PacketDecoder.java b/net/minecraft/network/PacketDecoder.java
+index 662c7502cbb783cfdabce874c0dadf67c80e9061..4178f09e7303d24d4be2657bb83faaa5a1d729eb 100644
+--- a/net/minecraft/network/PacketDecoder.java
++++ b/net/minecraft/network/PacketDecoder.java
+@@ -24,6 +24,7 @@ public class PacketDecoder<T extends PacketListener> extends ByteToMessageDecode
+         int readableBytes = input.readableBytes();
+ 
+         Packet<? super T> packet;
++        Object previousHolder = dev.btc.core.security.item.ItemSanitationContext.enterHolder(ctx.channel()); // BTCCore - 7.11: whose item it is, for the line that says a component was removed
+         try {
+             packet = this.protocolInfo.codec().decode(input);
+         } catch (Exception e) {
+@@ -32,6 +33,8 @@ public class PacketDecoder<T extends PacketListener> extends ByteToMessageDecode
+             }
+ 
+             throw e;
++        } finally {
++            dev.btc.core.security.item.ItemSanitationContext.exitHolder(previousHolder); // BTCCore - 7.11
+         }
+ 
+         PacketType<? extends Packet<? super T>> packetId = packet.type();
+diff --git a/net/minecraft/network/PacketEncoder.java b/net/minecraft/network/PacketEncoder.java
+index 27316db9eb78660c6f54e1d1ea4dc7d584c7bb55..9d7e2176878504cd416ad6e416855a19c6436ecb 100644
+--- a/net/minecraft/network/PacketEncoder.java
++++ b/net/minecraft/network/PacketEncoder.java
+@@ -22,6 +22,7 @@ public class PacketEncoder<T extends PacketListener> extends MessageToByteEncode
+     protected void encode(final ChannelHandlerContext ctx, final Packet<T> packet, final ByteBuf output) throws Exception {
+         PacketType<? extends Packet<? super T>> packetId = packet.type();
+ 
++        Object previousHolder = dev.btc.core.security.item.ItemSanitationContext.enterHolder(ctx.channel()); // BTCCore - 7.11: whose item it is, for the line that says a component was removed
+         try {
+             ADVENTURE_LOCALE.set(ctx.channel().attr(io.papermc.paper.adventure.PaperAdventure.LOCALE_ATTRIBUTE).get()); // Paper - adventure; set player's locale
+             this.protocolInfo.codec().encode(output, packet);
+@@ -46,6 +47,7 @@ public class PacketEncoder<T extends PacketListener> extends MessageToByteEncode
+ 
+             throw t;
+         } finally {
++            dev.btc.core.security.item.ItemSanitationContext.exitHolder(previousHolder); // BTCCore - 7.11
+             // Paper start - Handle large packets disconnecting client
+             int packetLength = output.readableBytes();
+             if (packetLength > MAX_PACKET_SIZE || (packetLength > MAX_FINAL_PACKET_SIZE && packet.hasLargePacketFallback())) {
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 6a51175cb893087c76ff6d453559ed2dadb30ea5..38f5286dc728d47a3bf9cf48e752d96ec41e260e 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -2701,7 +2701,18 @@ public abstract class Entity
+         this.saveWithoutId(output, true, false, false);
+     }
+ 
++    // BTCCore start - 7.11: the entity is known to the line that says a component of one of its items was removed
+     public void saveWithoutId(final ValueOutput output, final boolean includeAll, final boolean includeNonSaveable, final boolean forceSerialization) {
++        Object previousHolder = dev.btc.core.security.item.ItemSanitationContext.enterHolder(this);
++        try {
++            this.saveWithoutIdInContext(output, includeAll, includeNonSaveable, forceSerialization);
++        } finally {
++            dev.btc.core.security.item.ItemSanitationContext.exitHolder(previousHolder);
++        }
++    }
++
++    private void saveWithoutIdInContext(final ValueOutput output, final boolean includeAll, final boolean includeNonSaveable, final boolean forceSerialization) {
++        // BTCCore end - 7.11
+         // Paper end - Raw entity serialization API
+         // CraftBukkit end
+         try {
+@@ -2847,7 +2858,18 @@ public abstract class Entity
+         }
+     }
+ 
++    // BTCCore start - 7.11: the entity is known to the line that says a component of one of its items was removed
+     public void load(final ValueInput input) {
++        Object previousHolder = dev.btc.core.security.item.ItemSanitationContext.enterHolder(this);
++        try {
++            this.loadInContext(input);
++        } finally {
++            dev.btc.core.security.item.ItemSanitationContext.exitHolder(previousHolder);
++        }
++    }
++
++    private void loadInContext(final ValueInput input) {
++        // BTCCore end - 7.11
+         try {
+             Vec3 pos = input.read("Pos", Vec3.CODEC).orElse(Vec3.ZERO);
+             Vec3 motion = input.read("Motion", Vec3.CODEC).orElse(Vec3.ZERO);
+diff --git a/net/minecraft/world/item/ItemStack.java b/net/minecraft/world/item/ItemStack.java
+index 18e21341229223447a840c21acc9541fc87e2565..7ef45b3b148e8666f144029176a375062a018199 100644
+--- a/net/minecraft/world/item/ItemStack.java
++++ b/net/minecraft/world/item/ItemStack.java
+@@ -108,7 +108,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+     );
+     private static final Component UNBREAKABLE_TOOLTIP = Component.translatable("item.unbreakable").withStyle(ChatFormatting.BLUE);
+     private static final Component INTANGIBLE_TOOLTIP = Component.translatable("item.intangible").withStyle(ChatFormatting.GRAY);
+-    public static final MapCodec<ItemStack> MAP_CODEC = MapCodec.recursive(
++    public static final MapCodec<ItemStack> MAP_CODEC = dev.btc.core.security.item.ItemSanitationContext.contextual(MapCodec.recursive( // BTCCore - 7.11: the item is known to the line that says a component was removed
+         "ItemStack",
+         subCodec -> RecordCodecBuilder.mapCodec(
+             i -> i.group(
+@@ -127,7 +127,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+                 })
+                 // BTCCore end
+         )
+-    );
++    ), ItemStack::typeHolder);
+     public static final Codec<ItemStack> CODEC = Codec.lazyInitialized(MAP_CODEC::codec);
+     public static final Codec<ItemStack> OPTIONAL_CODEC = ExtraCodecs.optionalEmptyMap(CODEC)
+         .xmap(itemStack -> itemStack.orElse(ItemStack.EMPTY), itemStack -> itemStack.isEmpty() ? Optional.empty() : Optional.of(itemStack));
+@@ -191,7 +191,13 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+                 }
+ 
+                 Holder<Item> item = Item.STREAM_CODEC.decode(input);
+-                DataComponentPatch patch = patchCodec.decode(input);
++                DataComponentPatch patch;
++                Object previousItem = dev.btc.core.security.item.ItemSanitationContext.enterItem(item); // BTCCore - 7.11
++                try {
++                    patch = patchCodec.decode(input);
++                } finally {
++                    dev.btc.core.security.item.ItemSanitationContext.exitItem(previousItem);
++                }
+                 return new ItemStack(item, count, patch);
+             }
+ 
+@@ -204,11 +210,13 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+                     Item.STREAM_CODEC.encode(output, itemStack.typeHolder());
+                     // Paper start - adventure; conditionally render translatable components
+                     boolean prev = net.minecraft.network.chat.ComponentSerialization.DONT_RENDER_TRANSLATABLES.get();
++                    Object previousItem = dev.btc.core.security.item.ItemSanitationContext.enterItem(itemStack.typeHolder()); // BTCCore - 7.11
+                     try (final io.papermc.paper.util.SafeAutoClosable ignored = io.papermc.paper.util.sanitizer.ItemObfuscationSession.withContext(c -> c.itemStack(itemStack))) { // pass the itemstack as context to the obfuscation session
+                         net.minecraft.network.chat.ComponentSerialization.DONT_RENDER_TRANSLATABLES.set(true);
+                     patchCodec.encode(output, itemStack.components.asPatch());
+                     } finally {
+                         net.minecraft.network.chat.ComponentSerialization.DONT_RENDER_TRANSLATABLES.set(prev);
++                        dev.btc.core.security.item.ItemSanitationContext.exitItem(previousItem); // BTCCore - 7.11
+                     }
+                     // Paper end - adventure; conditionally render translatable components
+                 }
+diff --git a/net/minecraft/world/item/ItemStackTemplate.java b/net/minecraft/world/item/ItemStackTemplate.java
+index c5f50a6cc901e4252c2705b5b195787372e325ca..77ef017757135db5e4ba9d0bf7671438d89bc2bd 100644
+--- a/net/minecraft/world/item/ItemStackTemplate.java
++++ b/net/minecraft/world/item/ItemStackTemplate.java
+@@ -18,24 +18,44 @@ import org.slf4j.Logger;
+ 
+ public record ItemStackTemplate(Holder<Item> item, @Override int count, DataComponentPatch components) implements ItemInstance {
+     private static final Logger LOGGER = LogUtils.getLogger();
+-    public static final MapCodec<ItemStackTemplate> MAP_CODEC = RecordCodecBuilder.mapCodec(
++    public static final MapCodec<ItemStackTemplate> MAP_CODEC = dev.btc.core.security.item.ItemSanitationContext.contextual(RecordCodecBuilder.mapCodec( // BTCCore - 7.11: the item is known to the line that says a component was removed
+         i -> i.group(
+                 Item.CODEC.fieldOf("id").forGetter(ItemStackTemplate::item),
+                 ExtraCodecs.intRange(1, 99).optionalFieldOf("count", 1).forGetter(ItemStackTemplate::count),
+                 DataComponentPatch.CODEC.optionalFieldOf("components", DataComponentPatch.EMPTY).forGetter(ItemStackTemplate::components)
+             )
+             .apply(i, ItemStackTemplate::new)
+-    );
++    ), ItemStackTemplate::item);
+     public static final Codec<ItemStackTemplate> CODEC = Codec.withAlternative(MAP_CODEC.codec(), Item.CODEC, item -> new ItemStackTemplate(item.value()));
+-    public static final StreamCodec<RegistryFriendlyByteBuf, ItemStackTemplate> STREAM_CODEC = StreamCodec.composite(
+-        Item.STREAM_CODEC,
+-        ItemStackTemplate::item,
+-        ByteBufCodecs.VAR_INT,
+-        ItemStackTemplate::count,
+-        DataComponentPatch.STREAM_CODEC,
+-        ItemStackTemplate::components,
+-        ItemStackTemplate::new
+-    );
++    // BTCCore start - 7.11: the same fields in the same order as the composite it replaces, with the item known while the components are read or written
++    public static final StreamCodec<RegistryFriendlyByteBuf, ItemStackTemplate> STREAM_CODEC = new StreamCodec<RegistryFriendlyByteBuf, ItemStackTemplate>() {
++        @Override
++        public ItemStackTemplate decode(final RegistryFriendlyByteBuf input) {
++            Holder<Item> item = Item.STREAM_CODEC.decode(input);
++            int count = ByteBufCodecs.VAR_INT.decode(input);
++            DataComponentPatch patch;
++            Object previousItem = dev.btc.core.security.item.ItemSanitationContext.enterItem(item);
++            try {
++                patch = DataComponentPatch.STREAM_CODEC.decode(input);
++            } finally {
++                dev.btc.core.security.item.ItemSanitationContext.exitItem(previousItem);
++            }
++            return new ItemStackTemplate(item, count, patch);
++        }
++
++        @Override
++        public void encode(final RegistryFriendlyByteBuf output, final ItemStackTemplate template) {
++            Item.STREAM_CODEC.encode(output, template.item());
++            ByteBufCodecs.VAR_INT.encode(output, template.count());
++            Object previousItem = dev.btc.core.security.item.ItemSanitationContext.enterItem(template.item());
++            try {
++                DataComponentPatch.STREAM_CODEC.encode(output, template.components());
++            } finally {
++                dev.btc.core.security.item.ItemSanitationContext.exitItem(previousItem);
++            }
++        }
++    };
++    // BTCCore end - 7.11
+ 
+     public ItemStackTemplate(final Item item) {
+         this(item.builtInRegistryHolder(), 1, DataComponentPatch.EMPTY);
+diff --git a/net/minecraft/world/level/block/entity/BlockEntity.java b/net/minecraft/world/level/block/entity/BlockEntity.java
+index 5bbf05820574888a69d86a6316ea4faa2d75d34f..3704a3fe117a4ff5ed54ca221b9ce91338fbad17 100644
+--- a/net/minecraft/world/level/block/entity/BlockEntity.java
++++ b/net/minecraft/world/level/block/entity/BlockEntity.java
+@@ -111,12 +111,22 @@ public abstract class BlockEntity implements DebugValueSource, TypedInstance<Blo
+     }
+ 
+     public final void loadWithComponents(final ValueInput input) {
+-        this.loadAdditional(input);
+-        this.components = input.read("components", DataComponentMap.CODEC).orElse(DataComponentMap.EMPTY);
++        Object previousHolder = dev.btc.core.security.item.ItemSanitationContext.enterHolder(this); // BTCCore - 7.11: see saveWithoutMetadata
++        try {
++            this.loadAdditional(input);
++            this.components = input.read("components", DataComponentMap.CODEC).orElse(DataComponentMap.EMPTY);
++        } finally {
++            dev.btc.core.security.item.ItemSanitationContext.exitHolder(previousHolder);
++        }
+     }
+ 
+     public final void loadCustomOnly(final ValueInput input) {
+-        this.loadAdditional(input);
++        Object previousHolder = dev.btc.core.security.item.ItemSanitationContext.enterHolder(this); // BTCCore - 7.11: see saveWithoutMetadata
++        try {
++            this.loadAdditional(input);
++        } finally {
++            dev.btc.core.security.item.ItemSanitationContext.exitHolder(previousHolder);
++        }
+     }
+ 
+     protected void saveAdditional(final ValueOutput output) {
+@@ -154,8 +164,13 @@ public abstract class BlockEntity implements DebugValueSource, TypedInstance<Blo
+     }
+ 
+     public void saveWithoutMetadata(final ValueOutput output) {
+-        this.saveAdditional(output);
+-        output.store("components", DataComponentMap.CODEC, this.components);
++        Object previousHolder = dev.btc.core.security.item.ItemSanitationContext.enterHolder(this); // BTCCore - 7.11: the block entity is known to the line that says a component of one of its items was removed
++        try {
++            this.saveAdditional(output);
++            output.store("components", DataComponentMap.CODEC, this.components);
++        } finally {
++            dev.btc.core.security.item.ItemSanitationContext.exitHolder(previousHolder);
++        }
+     }
+ 
+     public final CompoundTag saveCustomOnly(final HolderLookup.Provider registries) {
+@@ -167,7 +182,12 @@ public abstract class BlockEntity implements DebugValueSource, TypedInstance<Blo
+     }
+ 
+     public void saveCustomOnly(final ValueOutput output) {
+-        this.saveAdditional(output);
++        Object previousHolder = dev.btc.core.security.item.ItemSanitationContext.enterHolder(this); // BTCCore - 7.11: see saveWithoutMetadata
++        try {
++            this.saveAdditional(output);
++        } finally {
++            dev.btc.core.security.item.ItemSanitationContext.exitHolder(previousHolder);
++        }
+     }
+ 
+     public void saveId(final ValueOutput output) {
