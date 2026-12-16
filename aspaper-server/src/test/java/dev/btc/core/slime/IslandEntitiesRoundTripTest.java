@@ -780,6 +780,46 @@ class IslandEntitiesRoundTripTest {
         assertEquals(lost + 1, EntitySaveFailures.lostCount());
     }
 
+    /**
+     * 6.11 - the same limit for a block entity: a chest holding a book or a named item whose text is over 65 535 bytes
+     * failed the save of the whole island for as long as it stood. The block stays, empty (its content may not come back
+     * from an older copy: no duplication), and what it holds now goes to the log, once for that position.
+     */
+    @Test
+    void a_block_entity_with_a_string_over_65535_bytes_does_not_fail_the_save_of_the_world_and_stays_empty() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+        island.promote();
+        BlockPos chestPos = new BlockPos(CHUNK_X * 16 + 2, 64, CHUNK_Z * 16 + 2);
+        CompoundTag chest = blockEntityTag("minecraft:chest", chestPos);
+        ListTag items = new ListTag();
+        CompoundTag book = new CompoundTag();
+        book.putInt("Slot", 0);
+        book.putString("id", "minecraft:writable_book");
+        book.putInt("count", 1);
+        book.putString("btc_text", "x".repeat(70_000));
+        items.add(book);
+        chest.put("Items", items);
+        island.addBlockEntity(chestPos, savedAs(chest));
+        long reset = EntitySaveFailures.blockEntitiesResetCount();
+
+        Island reread;
+        try (MockedStatic<net.minecraft.server.MinecraftServer> server = serverWithRegistries(); LogCapture log = new LogCapture(NMSSlimeChunk.class)) {
+            reread = org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> island.writeAndReadBack("island"),
+                "the world is saved although one block entity carries a string the format cannot write");
+            island.writeAndReadBack("island"); // saved again: still too long
+
+            List<String> reports = log.errors().stream().filter(line -> line.contains("minecraft:writable_book")).toList();
+            assertEquals(1, reports.size(), "what the block entity holds is logged in full, once for that position: " + log.errors());
+        }
+
+        assertEquals(List.of(net.kyori.adventure.nbt.CompoundBinaryTag.builder().putString("id", "minecraft:chest")
+                .putInt("x", chestPos.getX()).putInt("y", chestPos.getY()).putInt("z", chestPos.getZ()).build()),
+            reread.world.getChunk(CHUNK_X, CHUNK_Z).getTileEntities(), "the chest is there, with nothing in it");
+        assertSurvived(scene, reread.load(reread.level));
+        assertEquals(reset + 2, EntitySaveFailures.blockEntitiesResetCount(), "every failure is counted");
+    }
+
     // ------------------------------------------------------------------ what survives
 
     private static void assertSurvived(Scene scene, List<Entity> reloaded) throws Exception {

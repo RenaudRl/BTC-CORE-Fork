@@ -166,15 +166,26 @@ public class NMSSlimeChunk implements SlimeChunk {
             BlockEntity entity = held.getValue();
             // BTC-CORE (6.2): one block entity that cannot be saved no longer fails the whole chunk - at its unload
             // that cost the chunk its mobs and the rest of the unload batch, at a world save the whole save.
+            CompoundBinaryTag saved;
             try {
                 CompoundTag entityNbt = entity.saveWithFullMetadata(net.minecraft.server.MinecraftServer.getServer().registryAccess());
-                CompoundBinaryTag saved = Converter.convertTag(entityNbt);
-                tileEntities.add(saved);
-                this.lastTileEntities.put(position, saved);
-                this.reportedTileEntities.remove(position);
+                saved = Converter.convertTag(entityNbt);
             } catch (final Exception e) {
-                resetBlockEntity(position, entity, e, tileEntities);
+                resetBlockEntity(position, entity, e, this.lastTileEntities.get(position), tileEntities);
+                continue;
             }
+            // BTC-CORE (6.11, as 6.8 for entities): a string the NBT format cannot write (writeUTF: 65 535 bytes) failed
+            // the save of the whole world for as long as the block stood. What it holds now is known: it is the copy
+            // that is kept empty, and logged.
+            String unwritable = NbtStrings.firstUnwritable(saved);
+            if (unwritable != null) {
+                resetBlockEntity(position, entity, new IllegalStateException("its data holds a " + unwritable
+                        + ", more than the NBT format can write"), saved, tileEntities);
+                continue;
+            }
+            tileEntities.add(saved);
+            this.lastTileEntities.put(position, saved);
+            this.reportedTileEntities.remove(position);
         }
         this.lastTileEntities.keySet().retainAll(present);
         this.reportedTileEntities.retainAll(present);
@@ -184,13 +195,14 @@ public class NMSSlimeChunk implements SlimeChunk {
 
     /**
      * BTC-CORE (6.2): {@code entity} could not be saved. The block stays, with nothing in it: restoring what it last held
-     * would give back what a player took out since (empty a chest, make its save fail). What it held, from its last save,
-     * goes to the log in full - once for that position - for an admin to restore by hand. With no earlier copy to take the
-     * block entity's type from, it is left out, and the block gets a new, empty one at its next load.
+     * would give back what a player took out since (empty a chest, make its save fail). {@code known} - what it holds now
+     * when that could be read (6.11: a string too long to write), or else its last saved copy - goes to the log in full,
+     * once for that position, for an admin to restore by hand. With no copy at all to take the block entity's type from,
+     * it is left out, and the block gets a new, empty one at its next load.
      */
-    private void resetBlockEntity(long position, BlockEntity entity, Exception failure, List<CompoundBinaryTag> tileEntities) {
+    private void resetBlockEntity(long position, BlockEntity entity, Exception failure, @Nullable CompoundBinaryTag known,
+                                  List<CompoundBinaryTag> tileEntities) {
         EntitySaveFailures.blockEntityReset();
-        CompoundBinaryTag known = this.lastTileEntities.get(position);
         boolean first = this.reportedTileEntities.add(position);
         if (known == null) {
             if (first) {
@@ -202,8 +214,8 @@ public class NMSSlimeChunk implements SlimeChunk {
         tileEntities.add(CompoundBinaryTag.builder().putString("id", known.getString("id"))
                 .putInt("x", known.getInt("x")).putInt("y", known.getInt("y")).putInt("z", known.getInt("z")).build());
         if (first) {
-            LOGGER.error("Could not save the block entity {} at {} in world {} (chunk {}): it is written EMPTY. What it held when it was last "
-                    + "saved, to restore by hand: {}", entity.getType(), net.minecraft.core.BlockPos.of(position), this.worldName(),
+            LOGGER.error("Could not save the block entity {} at {} in world {} (chunk {}): it is written EMPTY. What it held (now, or when "
+                    + "it was last saved), to restore by hand: {}", entity.getType(), net.minecraft.core.BlockPos.of(position), this.worldName(),
                     this.chunk.getPos(), snbt(known), failure);
         }
     }
