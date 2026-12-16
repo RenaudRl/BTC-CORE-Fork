@@ -33,13 +33,34 @@ import org.junit.jupiter.api.Test;
 class VehicleContainerGuardTest {
 
     private static ServerPlayer playerWith(boolean foreignContainerOpen) throws ReflectiveOperationException {
+        return playerWith(foreignContainerOpen, true);
+    }
+
+    private static ServerPlayer playerWith(boolean foreignContainerOpen, boolean reachable) throws ReflectiveOperationException {
         ServerPlayer player = mock(ServerPlayer.class);
         InventoryMenu own = mock(InventoryMenu.class);
         Field inventoryMenu = Player.class.getDeclaredField("inventoryMenu");
         inventoryMenu.setAccessible(true);
         inventoryMenu.set(player, own);
-        player.containerMenu = foreignContainerOpen ? mock(ChestMenu.class) : own;
+        if (foreignContainerOpen) {
+            ChestMenu chest = mock(ChestMenu.class);
+            chest.checkReachable = reachable; // a mock skips the field initializer
+            player.containerMenu = chest;
+        } else {
+            player.containerMenu = own;
+        }
         return player;
+    }
+
+    @Test
+    void a_menu_a_plugin_opened_stays_open_across_a_change_of_vehicle() throws ReflectiveOperationException {
+        // CraftHumanEntity#openInventory clears checkReachable: a plugin GUI (Typewriter, UiCore) is not tied to
+        // a place, so riding cannot carry it away from its container, and closing it would break menus opened
+        // around seats and cinematics.
+        ServerPlayer player = playerWith(true, false);
+
+        assertFalse(VehicleContainerGuard.rideChanged(player));
+        verify(player, never()).closeContainer(any(InventoryCloseEvent.Reason.class));
     }
 
     @Test
