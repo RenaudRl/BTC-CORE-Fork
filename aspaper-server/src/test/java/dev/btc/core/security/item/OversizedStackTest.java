@@ -65,6 +65,11 @@ class OversizedStackTest {
 
     /** The stack the handler puts in the slot of the player when a creative client sends {@code sent}; null: no stack was put. */
     private static ItemStack stackPutInSlotBy(ItemStack sent) throws ReflectiveOperationException {
+        return stackPutInSlotBy(sent, mock(ServerGamePacketListenerImpl.class));
+    }
+
+    /** {@code connection} is the listener the handler sends its packets with: the one of the mocked player. */
+    private static ItemStack stackPutInSlotBy(ItemStack sent, ServerGamePacketListenerImpl connection) throws ReflectiveOperationException {
         ServerGamePacketListenerImpl listener = mock(ServerGamePacketListenerImpl.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
         ServerPlayer player = mock(ServerPlayer.class);
         ServerLevel level = mock(ServerLevel.class);
@@ -87,11 +92,14 @@ class OversizedStackTest {
         when(menu.getBukkitView()).thenReturn(view);
         when(craftServer.getPluginManager()).thenReturn(plugins);
         set(Player.class, player, "inventoryMenu", menu);
+        set(ServerPlayer.class, player, "connection", connection);
         listener.player = player;
         set(findDeclaring(listener.getClass(), "cserver"), listener, "cserver", craftServer);
 
         try (MockedStatic<GlobalConfiguration> configuration = mockStatic(GlobalConfiguration.class)) {
-            configuration.when(GlobalConfiguration::get).thenReturn(new GlobalConfiguration());
+            GlobalConfiguration paper = new GlobalConfiguration();
+            paper.unsupportedSettings = paper.new UnsupportedSettings(); // 7.11: the handler reads it before it resends the slot
+            configuration.when(GlobalConfiguration::get).thenReturn(paper);
             listener.handleSetCreativeModeSlot(new ServerboundSetCreativeModeSlotPacket(HOTBAR_SLOT, sent));
         } catch (NullPointerException afterTheSlotWasSet) {
             // The Paper settings after the slot is set are not what is under test.
@@ -144,6 +152,25 @@ class OversizedStackTest {
 
         assertTrue(put != null, "the item must not be dropped");
         assertEquals(64, put.getCount());
+    }
+
+    /** 7.11: the client applied its own 64 swords; the server holds one, so the slot goes back to the client. */
+    @Test
+    void a_creative_stack_brought_back_to_the_maximum_is_sent_back_to_the_client() throws ReflectiveOperationException {
+        ServerGamePacketListenerImpl connection = mock(ServerGamePacketListenerImpl.class);
+
+        stackPutInSlotBy(new ItemStack(Items.DIAMOND_SWORD, 64), connection);
+
+        verify(connection).send(any(net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket.class));
+    }
+
+    @Test
+    void a_creative_stack_that_was_right_is_not_sent_back() throws ReflectiveOperationException {
+        ServerGamePacketListenerImpl connection = mock(ServerGamePacketListenerImpl.class);
+
+        stackPutInSlotBy(new ItemStack(Items.COBBLESTONE, 40), connection);
+
+        verify(connection, never()).send(any(net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket.class));
     }
 
     @Test

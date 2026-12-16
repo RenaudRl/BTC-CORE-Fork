@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 10:55:45 +0100
+Subject: [PATCH] BTC-CORE hooks: a slot that was already invalid is not
+ emptied when another slot of the box is brought back to its maximum (7.11)
+
+Follow-up of the port of ScissorsMC/Scissors-ASP a5bea5fdcc (GPL-3.0). ItemStack.clampContainer rebuilt the box from stacks, and ItemStackTemplate.create() refuses an entry that is invalid (for example a damageable item made stackable), so a slot before the one that was clamped became empty for good. The slots are now kept as templates (ItemContainerContents.fromTemplates): the ones that are not touched stay as they are.
+
+diff --git a/net/minecraft/world/item/ItemStack.java b/net/minecraft/world/item/ItemStack.java
+index 7ef45b3b148e8666f144029176a375062a018199..192772916dad2c11e62089877f0b7e3948aab919 100644
+--- a/net/minecraft/world/item/ItemStack.java
++++ b/net/minecraft/world/item/ItemStack.java
+@@ -504,22 +504,19 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+     // The container with every slot clamped, or null when none was above.
+     private static @Nullable ItemContainerContents clampContainer(final ItemContainerContents container) {
+         List<Optional<ItemStackTemplate>> slots = container.items;
+-        List<ItemStack> rebuilt = null;
++        List<Optional<ItemStackTemplate>> rebuilt = null;
+         for (int i = 0; i < slots.size(); i++) {
+             Optional<ItemStackTemplate> slot = slots.get(i);
+             ItemStackTemplate entry = slot.orElse(null);
+             ItemStackTemplate clamped = entry == null ? null : clampNestedItem(entry);
+             if (clamped != entry && rebuilt == null) {
+-                rebuilt = new java.util.ArrayList<>();
+-                for (int j = 0; j < i; j++) {
+-                    rebuilt.add(slots.get(j).map(ItemStackTemplate::create).orElse(ItemStack.EMPTY));
+-                }
++                rebuilt = new java.util.ArrayList<>(slots.subList(0, i)); // BTCCore - 7.11: the slots before are kept as they are, an invalid one is not emptied for good
+             }
+             if (rebuilt != null) {
+-                rebuilt.add(clamped == null ? ItemStack.EMPTY : clamped.create());
++                rebuilt.add(clamped == entry ? slot : Optional.ofNullable(clamped));
+             }
+         }
+-        return rebuilt == null ? null : ItemContainerContents.fromItems(rebuilt);
++        return rebuilt == null ? null : ItemContainerContents.fromTemplates(rebuilt);
+     }
+     // BTCCore end
+ 
+diff --git a/net/minecraft/world/item/component/ItemContainerContents.java b/net/minecraft/world/item/component/ItemContainerContents.java
+index d3d0a350c986a92d148d6d11d1758c5697f90720..f810b6c855192ce5d3761a2d42c6f1cdb24be4f9 100644
+--- a/net/minecraft/world/item/component/ItemContainerContents.java
++++ b/net/minecraft/world/item/component/ItemContainerContents.java
+@@ -64,6 +64,11 @@ public final class ItemContainerContents implements ContainerComponent<ItemConta
+         return new ItemContainerContents(items);
+     }
+ 
++    // BTCCore - 7.11: the slots as they are, templates and gaps. Not through a stack: ItemStackTemplate.create() refuses an entry that is invalid and the slot would be emptied for good.
++    public static ItemContainerContents fromTemplates(final List<Optional<ItemStackTemplate>> templates) {
++        return templates.isEmpty() ? EMPTY : new ItemContainerContents(new ArrayList<>(templates));
++    }
++
+     public static ItemContainerContents fromItems(final List<ItemStack> itemStacks) {
+         int lastNonEmptySlot = findLastNonEmptySlot(itemStacks);
+         if (lastNonEmptySlot == NO_SLOT) {

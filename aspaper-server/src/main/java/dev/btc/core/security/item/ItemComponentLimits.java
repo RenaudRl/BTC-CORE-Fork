@@ -151,15 +151,17 @@ public final class ItemComponentLimits {
     }
 
     /**
-     * The components whose value holds whole items: the box, the bundle, the crossbow, and the data of a block entity
-     * (a chest picked with its content). What they weigh is the weight of the items inside, and a box, a bundle or a
+     * The components whose value holds whole items: the box, the bundle, the crossbow, the item that stays when one is used
+     * (use_remainder), and the data of a block entity (a chest picked with its content) or of an entity (a spawn egg, a bucket
+     * of fish, a mob with its equipment). What they weigh is the weight of the items inside, and a box, a bundle or a
      * crossbow reads each of those items with this same codec, so each of their components is bounded on its own;
      * the data of a block entity keeps the items as raw tags, only its limit as a whole bounds them. A carrier gets
      * a limit of its own instead of the one of a component, and is not added to the total of the item.
      */
     public static boolean isCarrier(DataComponentType<?> type) {
         return type == DataComponents.CONTAINER || type == DataComponents.BUNDLE_CONTENTS
-            || type == DataComponents.CHARGED_PROJECTILES || type == DataComponents.BLOCK_ENTITY_DATA;
+            || type == DataComponents.CHARGED_PROJECTILES || type == DataComponents.BLOCK_ENTITY_DATA
+            || type == DataComponents.ENTITY_DATA || type == DataComponents.BUCKET_ENTITY_DATA || type == DataComponents.USE_REMAINDER;
     }
 
     /** The counter that measures the value of a component of that type ({@code null}: a type the registry does not know). */

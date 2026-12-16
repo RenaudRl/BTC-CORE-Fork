@@ -16,6 +16,7 @@ import net.minecraft.world.item.enchantment.effects.AllOf;
 import net.minecraft.world.item.enchantment.effects.EnchantmentAttributeEffect;
 import net.minecraft.world.item.enchantment.effects.EnchantmentLocationBasedEffect;
 import net.minecraft.world.item.equipment.Equippable;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
 /**
@@ -64,11 +65,25 @@ public final class UnsafeEquipment {
         var allowed = equipment.allowedEntities();
         // Bootstrap tags cannot be enumerated. Both codecs repeat this restriction when they write bound data.
         if (allowed.isPresent() && (!allowed.get().isBound() || !allowed.get().contains(EntityTypes.PLAYER.builtInRegistryHolder()))) return equipment;
-        var entities = allowed.isPresent() ? allowed.get().stream() : BuiltInRegistries.ENTITY_TYPE.listElements();
-        Optional<HolderSet<EntityType<?>>> safe = Optional.of(HolderSet.direct(entities.filter(type -> type.value() != EntityTypes.PLAYER).toList()));
+        // Every entity but a player is the same list of some 150 types at every send of the item: made once, until the registry has another size.
+        Optional<HolderSet<EntityType<?>>> safe = Optional.of(allowed.isPresent()
+            ? HolderSet.direct(allowed.get().stream().filter(type -> type.value() != EntityTypes.PLAYER).toList())
+            : allEntitiesButPlayers());
         removed("Removed player target from animal equipment slot " + equipment.slot().getSerializedName());
         return new Equippable(equipment.slot(), equipment.equipSound(), equipment.assetId(), equipment.cameraOverlay(), safe,
             equipment.dispensable(), equipment.swappable(), equipment.damageOnHurt(), equipment.equipOnInteract(), equipment.canBeSheared(), equipment.shearingSound());
+    }
+
+    private static volatile @Nullable HolderSet<EntityType<?>> allEntitiesButPlayers;
+
+    private static HolderSet<EntityType<?>> allEntitiesButPlayers() {
+        final HolderSet<EntityType<?>> known = allEntitiesButPlayers;
+        if (known != null && known.size() == BuiltInRegistries.ENTITY_TYPE.size() - 1) {
+            return known;
+        }
+        final HolderSet<EntityType<?>> built = HolderSet.direct(BuiltInRegistries.ENTITY_TYPE.listElements().filter(type -> type.value() != EntityTypes.PLAYER).toList());
+        allEntitiesButPlayers = built; // a race builds it twice and keeps one: both are the same set
+        return built;
     }
 
     /** One line in five minutes, whatever the number of items that are cleaned: a client can send them every tick. */
