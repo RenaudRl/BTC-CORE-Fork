@@ -28,6 +28,12 @@ world:
                                # Changes what World#getUID() returns: what a plugin saved under the old
                                # random UUID of a Slime world is no longer found. Read once at startup:
                                # restart to change.
+  autosave-spread: false       # Off = vanilla: every world makes its full autosave on the same tick
+                               # (bukkit.yml ticks-per.autosave), so with many Slime islands that tick
+                               # copies all of them at once. On: each world keeps one full save per
+                               # period, at its own phase drawn when the world is created, which spreads
+                               # the copies over the period (still at most one period between two saves of
+                               # a world). Measured on 13 worlds: 10-20 ms on the shared tick.
   # World quarantine. A world whose tick throws stops the server (vanilla). With this on, a Slime
   # world other than the default world is taken out instead: a crash report is written for it, it
   # stops ticking, its players are moved to the default world (or kicked), then it is unloaded. The

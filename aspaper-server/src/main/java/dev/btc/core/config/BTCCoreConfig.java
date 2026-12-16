@@ -384,6 +384,8 @@ public final class BTCCoreConfig {
     public static boolean overworldOnly = false;
     /** A Slime world gets a UUID derived from its name, so it keeps it across unloads and restarts. Off: random per load. */
     public static boolean worldStableUuid = false;
+    /** Checkup 10.5.1: each world makes its full autosave at its own phase of the period, not all on one tick. */
+    public static boolean worldAutosaveSpread = false;
 
     // === PORTAL POLICY ===
     // One immutable snapshot, replaced whole at load: a region thread never sees half a policy.
@@ -683,6 +685,7 @@ public final class BTCCoreConfig {
         // World / dimension gating
         overworldOnly = getBoolean("world.overworld-only", false);
         worldStableUuid = getBoolean("world.stable-uuid", false);
+        worldAutosaveSpread = getBoolean("world.autosave-spread", false);
         worldQuarantineEnabled = getBoolean("world.quarantine.enabled", false);
         worldQuarantineSaveBeforeUnload = getBoolean("world.quarantine.save-before-unload", worldQuarantineSaveBeforeUnload);
         worldQuarantineMaxPerMinute = getInt("world.quarantine.max-per-minute", worldQuarantineMaxPerMinute);

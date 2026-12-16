@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 12:33:22 +0100
+Subject: [PATCH] BTC-CORE hooks: each world makes its full autosave at its own
+ phase (world.autosave-spread, 10.5.1)
+
+ServerLevel draws a phase when it is created; MinecraftServer#tickServer asks
+AutosaveSpread.isFullSave per world instead of passing the shared fullSave. Off (default),
+the answer is fullSave itself.
+
+Ported from CraftCanvasMC/Canvas 1a05366bb22c5d01fcded204fe6408414fb09118 createInitialAutosavePoint (GPL-3.0), in ticks
+
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 6ddb0a798cdc2932014555a66dc03717fe0eb6ac..1ef3bd8d8428932d132bd6514a5b26b6925a6fc0 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1634,7 +1634,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             }
+             for (final ServerLevel level : this.getAllLevels()) {
+                 if (level.paperConfig().chunks.autoSaveInterval.value() > 0) {
+-                    level.saveIncrementally(fullSave);
++                    level.saveIncrementally(dev.btc.core.world.AutosaveSpread.isFullSave(this.tickCount, this.autosavePeriod, level.btc$autosavePhase, dev.btc.core.config.BTCCoreConfig.worldAutosaveSpread)); // BTCCore - world.autosave-spread: off = fullSave, every world on one tick
+                 }
+             }
+         } finally {
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 2e12c1e53f5539910004344e249ad5d2359b70b5..54bac8ba7e7e9fe782fd7e53cd88437d4802a887 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -204,6 +204,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     public final dev.btc.core.world.@Nullable EntityCensus btc$census = dev.btc.core.config.BTCCoreConfig.worldEntityCensusEnabled ? new dev.btc.core.world.EntityCensus(net.minecraft.world.entity.MobCategory.values().length, net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.size()) : null; // BTCCore - world.entity-census: the entities of this world by category and by type, null with the option off
+     public final dev.btc.core.performance.SharedChunkPackets<net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket> btc$chunkPackets = new dev.btc.core.performance.SharedChunkPackets<>(); // BTCCore - performance.network.shared-chunk-packets: the chunk packets built during one pass of the player chunk loader, empty and never opened with the option off
+     public final dev.btc.core.world.WorldRest btc$rest = new dev.btc.core.world.WorldRest(); // BTCCore - world.freeze-at-rest: how long this world has had nothing in it, never asked with the option off
++    public final int btc$autosavePhase = dev.btc.core.world.AutosaveSpread.newPhase(); // BTCCore - world.autosave-spread: the phase of this world's full autosave, unused with the option off
+     private final ServerWaypointManager waypointManager;
+     private EnvironmentAttributeSystem environmentAttributes;
+     // Paper - rewrite chunk system
