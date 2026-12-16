@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 11:46:39 +0100
+Subject: [PATCH] BTC-CORE hooks: CountingOps refuses a string over 65 535
+ bytes of modified UTF-8 (7.12)
+
+Follow-up of the port of ScissorsMC/Scissors-ASP 3090705722 (GPL-3.0): the budget of a string counted characters, but the NBT format writes it with writeUTF, which refuses more than 65 535 bytes of modified UTF-8.
+
+diff --git a/src/main/java/io/papermc/paper/util/CountingOps.java b/src/main/java/io/papermc/paper/util/CountingOps.java
+index d4aa675246659e3294272acb4482cbe8f7f27201..1405772f6f90635062e27ed5d6d80b5cb3c0fa71 100644
+--- a/src/main/java/io/papermc/paper/util/CountingOps.java
++++ b/src/main/java/io/papermc/paper/util/CountingOps.java
+@@ -61,9 +61,34 @@ public final class CountingOps implements DynamicOps<CountingOps.Value> {
+ 
+     @Override
+     public Value createString(final String value) {
++        checkModifiedUtf8Length(value); // BTC-CORE - 7.12
+         return this.primitive(value.length());
+     }
+ 
++    // BTC-CORE start - 7.12: a string is written by the NBT format with DataOutput#writeUTF, which refuses more than 65 535 bytes of
++    // modified UTF-8; the budget counted characters, so 16 382 emoji (32 764 characters, 98 292 bytes) passed it and then failed the
++    // save of a Slime world or the block update sent to a client. Such a string is over every budget, whatever the limits.
++    public static final int MAX_STRING_UTF_BYTES = 0xFFFF;
++
++    private static void checkModifiedUtf8Length(final String value) {
++        final int length = value.length();
++        if (length <= MAX_STRING_UTF_BYTES / 3) {
++            return; // at most 3 bytes a character: cannot be too long
++        }
++        if (length > MAX_STRING_UTF_BYTES) {
++            throw new DecoderException("Encoded string longer than " + MAX_STRING_UTF_BYTES + " bytes of modified UTF-8: " + length + " characters");
++        }
++        long bytes = 0;
++        for (int i = 0; i < length; i++) {
++            final char c = value.charAt(i);
++            bytes += c >= 1 && c <= 0x7F ? 1 : c <= 0x7FF ? 2 : 3;
++        }
++        if (bytes > MAX_STRING_UTF_BYTES) {
++            throw new DecoderException("Encoded string longer than " + MAX_STRING_UTF_BYTES + " bytes of modified UTF-8: " + bytes + " bytes");
++        }
++    }
++    // BTC-CORE end - 7.12
++
+     @Override
+     public Value createBoolean(final boolean value) {
+         return this.primitive(0);

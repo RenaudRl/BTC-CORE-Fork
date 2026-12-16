@@ -72,10 +72,9 @@ public class SlimeSerializer {
 
             writeCompressed(outStream, value -> serializeChunks(value, world, world.getChunkStorage(), additionalWorldData));
 
-            writeCompressed(outStream, value -> {
-                //Avoid a buffered output stream by casting to DataOutput. Buffered Output Streams make the memory usage explode
-                BinaryTagIO.writer().write(CompoundBinaryTag.builder().put(extraData).build(), (DataOutput) new DataOutputStream(value));
-            });
+            // BTC-CORE (7.12): written apart first, so a string writeUTF refuses is cut instead of failing the save half-way through the stream
+            byte[] worldExtra = writeTag(CompoundBinaryTag.builder().put(extraData).build(), () -> "the extra data of world " + world.getName());
+            writeCompressed(outStream, value -> value.write(worldExtra));
 
         } catch (Exception e) {
             throw new RuntimeException(e);
@@ -150,24 +149,24 @@ public class SlimeSerializer {
             }
 
             // Height Maps
-            byte[] heightMaps = serializeCompoundTag(chunk.getHeightMaps());
+            byte[] heightMaps = serializeCompoundTag(chunk.getHeightMaps(), () -> where("the heightmaps", chunk, world));
             outStream.writeInt(heightMaps.length);
             outStream.write(heightMaps);
 
             if (data.contains(v13AdditionalWorldData.POI_CHUNKS)) {
-                byte[] poiData = serializeCompoundTag(chunk.getPoiChunkSections());
+                byte[] poiData = serializeCompoundTag(chunk.getPoiChunkSections(), () -> where("the POI", chunk, world));
                 outStream.writeInt(poiData.length);
                 outStream.write(poiData);
             }
 
             if (data.contains(v13AdditionalWorldData.BLOCK_TICKS)) {
-                byte[] blockTicksData = serializeCompoundTag(wrap("block_ticks", chunk.getBlockTicks()));
+                byte[] blockTicksData = serializeCompoundTag(wrap("block_ticks", chunk.getBlockTicks()), () -> where("the block ticks", chunk, world));
                 outStream.writeInt(blockTicksData.length);
                 outStream.write(blockTicksData);
             }
 
             if (data.contains(v13AdditionalWorldData.FLUID_TICKS)) {
-                byte[] fluidTicksData = serializeCompoundTag(wrap("fluid_ticks", chunk.getFluidTicks()));
+                byte[] fluidTicksData = serializeCompoundTag(wrap("fluid_ticks", chunk.getFluidTicks()), () -> where("the fluid ticks", chunk, world));
                 outStream.writeInt(fluidTicksData.length);
                 outStream.write(fluidTicksData);
             }
@@ -175,7 +174,7 @@ public class SlimeSerializer {
             // Tile entities
             ListBinaryTag tileEntitiesNbtList = ListBinaryTag.listBinaryTag(BinaryTagTypes.COMPOUND, yayGenerics(chunk.getTileEntities()));
             CompoundBinaryTag tileEntitiesCompound = CompoundBinaryTag.builder().put("tileEntities", tileEntitiesNbtList).build();
-            byte[] tileEntitiesData = serializeCompoundTag(tileEntitiesCompound);
+            byte[] tileEntitiesData = serializeCompoundTag(tileEntitiesCompound, () -> where("the block entities", chunk, world));
 
             outStream.writeInt(tileEntitiesData.length);
             outStream.write(tileEntitiesData);
@@ -183,7 +182,7 @@ public class SlimeSerializer {
             // Entities
             ListBinaryTag entitiesNbtList = ListBinaryTag.listBinaryTag(BinaryTagTypes.COMPOUND, yayGenerics(chunk.getEntities()));
             CompoundBinaryTag entitiesCompound = CompoundBinaryTag.builder().put("entities", entitiesNbtList).build();
-            byte[] entitiesData = serializeCompoundTag(entitiesCompound);
+            byte[] entitiesData = serializeCompoundTag(entitiesCompound, () -> where("the entities", chunk, world));
 
             outStream.writeInt(entitiesData.length);
             outStream.write(entitiesData);
@@ -192,11 +191,15 @@ public class SlimeSerializer {
             if (chunk.getExtraData() == null) {
                 LOGGER.warn("Chunk at {}, {} from world {} has no extra data! When deserialized, this chunk will have an empty extra data tag!", chunk.getX(), chunk.getZ(), world.getName());
             }
-            byte[] extra = serializeCompoundTag(chunk.getExtraData() == null ? null : CompoundBinaryTag.from(chunk.getExtraData())); // BTC-CORE: the empty tag the warning announces, not a save that fails
+            byte[] extra = serializeCompoundTag(chunk.getExtraData() == null ? null : CompoundBinaryTag.from(chunk.getExtraData()), () -> where("the extra data", chunk, world)); // BTC-CORE: the empty tag the warning announces, not a save that fails
 
             outStream.writeInt(extra.length);
             outStream.write(extra);
         }
+    }
+
+    private static String where(String part, SlimeChunk chunk, SlimeWorld world) {
+        return part + " of chunk " + chunk.getX() + ", " + chunk.getZ() + " of world " + world.getName();
     }
 
     private static void writeCompressed(DataOutputStream out, ThrowingConsumer<DataOutputStream> writer) throws Exception {
@@ -225,8 +228,30 @@ public class SlimeSerializer {
     }
 
     protected static byte[] serializeCompoundTag(CompoundBinaryTag tag) throws IOException {
-        if (tag == null || tag.isEmpty()) return new byte[0];
+        return serializeCompoundTag(tag, () -> "a section");
+    }
 
+    private static byte[] serializeCompoundTag(CompoundBinaryTag tag, java.util.function.Supplier<String> where) throws IOException {
+        if (tag == null || tag.isEmpty()) return new byte[0];
+        return writeTag(tag, where);
+    }
+
+    /**
+     * BTC-CORE (7.12): the bytes of {@code tag}. A string or key over 65 535 bytes of modified UTF-8, which writeUTF refuses (a
+     * plugin can put one in the persistent data of a chunk or of the world), failed the save of the whole world at every autosave:
+     * the tag is written again with it cut, and the console says where. Nothing more is done when every string is writable.
+     */
+    private static byte[] writeTag(CompoundBinaryTag tag, java.util.function.Supplier<String> where) throws IOException {
+        try {
+            return writeTagBytes(tag);
+        } catch (UTFDataFormatException tooLong) {
+            CompoundBinaryTag writable = WritableStrings.writable(tag, cut ->
+                    LOGGER.warn("Could not write {} in {}, more than the NBT format can write: it is saved cut, the world is saved.", cut, where.get()));
+            return writeTagBytes(writable);
+        }
+    }
+
+    private static byte[] writeTagBytes(CompoundBinaryTag tag) throws IOException {
         ByteArrayOutputStream outByteStream = new ByteArrayOutputStream();
         //Avoid a buffered output stream by casting to DataOutput. Buffered Output Streams make the memory usage explode
         BinaryTagIO.writer().write(tag, (DataOutput) new DataOutputStream(outByteStream));
