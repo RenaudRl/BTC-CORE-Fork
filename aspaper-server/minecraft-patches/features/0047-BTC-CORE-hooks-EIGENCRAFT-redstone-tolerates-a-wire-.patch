@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 04:40:34 +0100
+Subject: [PATCH] BTC-CORE hooks: EIGENCRAFT redstone tolerates a wire stacked
+ on a wire
+
+After PaperMC/Paper#14565 (not merged, closed with a batch of PRs; GPL-3.0-only): RedstoneWireTurbo#calculateCurrentChanges read neighbor_nodes[1] (the position above) without a null check. That slot is null when the position holds a wire (update_redstone[3] is false), which happens for a wire stacked on a wire (/setblock, WorldEdit) once the walk reaches the lower wire: NullPointerException in the world tick. The missing node counts as no conductor, as a wire is not one. Bug fix, no key; only misc.redstone-implementation EIGENCRAFT is concerned.
+
+diff --git a/io/papermc/paper/redstone/RedstoneWireTurbo.java b/io/papermc/paper/redstone/RedstoneWireTurbo.java
+index 79d38f40a9f0a2f0d0412bc3f393e8f1105ab85b..8db3200b0f3c57890a116582d0bb93ea7904be7a 100644
+--- a/io/papermc/paper/redstone/RedstoneWireTurbo.java
++++ b/io/papermc/paper/redstone/RedstoneWireTurbo.java
+@@ -852,7 +852,8 @@ public final class RedstoneWireTurbo {
+             // position directly above the node being calculated is always
+             // at index 1.
+             UpdateNode center_up = upd.neighbor_nodes[1];
+-            boolean center_up_is_cube = center_up.currentState.isRedstoneConductor(worldIn, center_up.self); // TODO
++            // BTCCore - PaperMC/Paper#14565: no node is kept for a wire directly above (never a conductor), the slot is null
++            boolean center_up_is_cube = center_up != null && center_up.currentState.isRedstoneConductor(worldIn, center_up.self); // TODO
+ 
+             for (int m = 0; m < 4; m++) {
+                 // Get the neighbor array index of each of the four cardinal
