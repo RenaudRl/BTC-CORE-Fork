@@ -161,9 +161,7 @@ class OversizedComponentReportTest {
     }
 
     private static void resetWarningRateLimit() throws ReflectiveOperationException {
-        Field field = DataComponentPatch.class.getDeclaredField("NEXT_OVERSIZED_WARNING_NANOS");
-        field.setAccessible(true);
-        ((AtomicLong) field.get(null)).set(0L);
+        ComponentRemovalLog.global().clearLineLimits(); // 7.12: the line limit is per type of component now
     }
 
     /** The formatted lines the logger of the codec writes. */

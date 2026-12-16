@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 12:26:59 +0100
+Subject: [PATCH] BTC-CORE hooks: the removal of an item component is limited
+ to one line a second per type, counted, and summed up once a minute (7.12)
+
+
+diff --git a/net/minecraft/core/component/DataComponentPatch.java b/net/minecraft/core/component/DataComponentPatch.java
+index f12a2455830cfa3f97feb41ec98c4d3f257928c8..bca3065048bab5a6a6400f6391c0076b15771787 100644
+--- a/net/minecraft/core/component/DataComponentPatch.java
++++ b/net/minecraft/core/component/DataComponentPatch.java
+@@ -32,7 +32,6 @@ public final class DataComponentPatch {
+     private static final Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
+     // BTCCore - the limits are btccore.yml security.item-components.* (ItemComponentLimits), not constants: Scissors' 1024 nodes
+     // per component would erase the contents of a shulker box holding a few items with a long lore.
+-    private static final AtomicLong NEXT_OVERSIZED_WARNING_NANOS = new AtomicLong();
+     public static final DataComponentPatch EMPTY = new DataComponentPatch(Reference2ObjectMaps.emptyMap());
+     private static final Codec<DataComponentPatch> RAW_CODEC = Codec.<PatchKey, Object>dispatchedMap(DataComponentPatch.PatchKey.CODEC, DataComponentPatch.PatchKey::valueCodec)
+         .xmap(data -> {
+@@ -555,13 +554,20 @@ public final class DataComponentPatch {
+     }
+ 
+     private static void warnOversized(final @Nullable DataComponentType<?> type, final String source, final @Nullable String reason) {
++        Identifier id = type == null ? null : BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type);
++        // BTCCore start - 7.12: one line a second for each type of component, not for all of them together (a spam of one hid the others),
++        // every removal counted, and a summary by type once a minute
+         long now = System.nanoTime();
+-        long next = NEXT_OVERSIZED_WARNING_NANOS.get();
+-        if (now < next || !NEXT_OVERSIZED_WARNING_NANOS.compareAndSet(next, now + TimeUnit.SECONDS.toNanos(1))) {
++        dev.btc.core.security.item.ComponentRemovalLog removals = dev.btc.core.security.item.ComponentRemovalLog.global();
++        boolean writeLine = removals.record(id == null ? "<unknown>" : id.toString(), now);
++        String summary = removals.summaryIfDue(now);
++        if (summary != null) {
++            LOGGER.warn(summary);
++        }
++        if (!writeLine) {
+             return;
+         }
+-
+-        Identifier id = type == null ? null : BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type);
++        // BTCCore end - 7.12
+         // BTCCore - 7.11: which item and whose it was, so the admin can find the owner of what was cut out (the holder is only known where a codec set it)
+         String holder = dev.btc.core.security.item.ItemSanitationContext.describeHolder();
+         LOGGER.warn(
