@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 04:36:57 +0100
+Subject: [PATCH] BTC-CORE hooks: a retired entity scheduler drops its delayed
+ tasks
+
+Ported from PaperMC/Paper#14464 (Rothes, open on 16/12/2026, GPL-3.0-only): EntityScheduler#retire handed the delayed tasks to their retired callbacks but kept them in oneTimeDelayed, so whatever a task captured (a player for instance) stayed reachable for as long as the retired entity itself was, for example from an entity in a force-loaded chunk. The map is cleared once the callbacks have run. Bug fix, no key.
+
+diff --git a/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java b/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
+index 6f580f7b1708cda1cb63aea6607e369a6d771d1a..5501cd406974450dc14a7443d10f1bb585df5d23 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
+@@ -143,6 +143,10 @@ public final class EntityScheduler {
+                 retireTask.accept(thisEntity);
+             }
+         }
++
++        // BTC-CORE start - PaperMC/Paper#14464: a retired scheduler is never ticked again, do not keep the delayed tasks (and what they capture, a player for instance) alive
++        this.oneTimeDelayed.clear();
++        // BTC-CORE end
+     }
+ 
+     /**
