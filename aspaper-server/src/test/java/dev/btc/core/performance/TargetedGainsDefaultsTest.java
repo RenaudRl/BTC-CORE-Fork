@@ -48,7 +48,8 @@ class TargetedGainsDefaultsTest {
         Map.entry("world.entity-census.enabled", () -> BTCCoreConfig.worldEntityCensusEnabled),
         Map.entry("performance.sleeping-block-entities.enabled", () -> BTCCoreConfig.sleepingBlockEntitiesEnabled),
         Map.entry("world.freeze-at-rest.warm.enabled", () -> BTCCoreConfig.worldWarmEnabled),
-        Map.entry("slime-world.clone.share-sections", () -> com.infernalsuite.asp.skeleton.SkeletonCloning.shareSections));
+        Map.entry("slime-world.clone.share-sections", () -> com.infernalsuite.asp.skeleton.SkeletonCloning.shareSections),
+        Map.entry("world.stable-uuid", () -> BTCCoreConfig.worldStableUuid));
 
     /** The pace of a warm world: once a second, no catch-up. */
     private static final int WARM_TICK_INTERVAL = 20;

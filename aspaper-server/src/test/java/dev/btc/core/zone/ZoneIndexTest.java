@@ -335,6 +335,48 @@ class ZoneIndexTest {
     }
 
     @Test
+    @DisplayName("world.stable-uuid: a world unloaded and loaded again under the same id comes back without the zones, the load mark or the players held of its previous life")
+    void reloadedWorldUnderTheSameIdStartsClean() {
+        dev.btc.core.config.BTCCoreConfig.worldStableUuid = true;
+        try {
+            com.infernalsuite.asp.api.world.SlimeWorld slime = mock(com.infernalsuite.asp.api.world.SlimeWorld.class);
+            when(slime.getName()).thenReturn("btcsky_isle_1_overworld_ab12cd34");
+            UUID id = new com.infernalsuite.asp.level.SlimeBootstrap(slime).generateId();
+            LoadedWorlds loaded = new LoadedWorlds();
+            ZoneIndex stable = new ZoneIndex(loaded);
+            BoundingBox box = new BoundingBox(0, Y, 0, 3, Y + 4, 3);
+
+            loaded.loaded(id); // CraftServer#addWorld
+            Zone before = stable.register(this.plugin, id, box, new ZoneListener() {
+                @Override
+                public void onEnter(Player who, Zone zone) {
+                    ZoneIndexTest.this.calls.add("enter old life");
+                }
+            });
+            stable.at(this.player, id, 1, Y, 1);
+            assertEquals(1, stable.held(this.player));
+
+            stable.worldUnloaded(id); // the unload event, then CraftServer#unloadWorld
+            assertFalse(loaded.contains(id), "no load mark is left for the world that went");
+            assertFalse(before.isRegistered());
+            assertEquals(0, stable.worldsHeld());
+            assertEquals(0, stable.held(this.player));
+
+            UUID reloadedId = new com.infernalsuite.asp.level.SlimeBootstrap(slime).generateId(); // the same name, loaded again
+            assertEquals(id, reloadedId);
+            loaded.loaded(reloadedId);
+            this.calls.clear();
+            stable.at(this.player, reloadedId, 1, Y, 1);
+
+            assertEquals(List.of(), this.calls, "the zone of the previous life does not answer in the new one");
+            assertTrue(stable.isEmpty());
+            assertEquals(0, stable.worldsHeld());
+        } finally {
+            dev.btc.core.config.BTCCoreConfig.worldStableUuid = false;
+        }
+    }
+
+    @Test
     @DisplayName("between the disable event of a plugin and its onDisable, another thread cannot register a zone for it; once enabled again it can")
     void zoneRefusedFromTheDisableEventOn() {
         BoundingBox box = new BoundingBox(0, Y, 0, 3, Y + 4, 3);

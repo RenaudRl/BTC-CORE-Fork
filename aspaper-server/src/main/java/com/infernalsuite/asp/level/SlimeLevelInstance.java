@@ -142,7 +142,7 @@ public class SlimeLevelInstance extends ServerLevel {
 
         final PaperWorldLoader.LoadedWorldData data = new PaperWorldLoader.LoadedWorldData(
                 slimeBootstrap.initial().getName(),
-                UUID.randomUUID(),
+                slimeBootstrap.generateId(), // BTC-CORE: random per load, or derived from the name with world.stable-uuid
                 pdc,
                 PaperLevelOverrides.createFromLiveLevelData(primaryLevelData)
         );
