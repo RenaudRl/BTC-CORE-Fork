@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 09:40:19 +0100
+Subject: [PATCH] BTC-CORE hooks: an entity that is not a player with the UUID
+ of a joining player is discarded, not cast (7.8)
+
+Ported from ScissorsMC/Scissors-ASP patch 0002 (Telesphoreo, GPL-3.0). ServerLevel.addPlayer cast the entity found under the UUID of the joining player to ServerPlayer to remove it: an entity of another type (a corrupted save, a plugin) made the login throw a ClassCastException. A player is removed as before; any other entity is unridden and discarded, with a warning. A bug fix, no key.
+
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 380cfd89839d48f1c0565e6f1b0e956baa6ab035..e781be8a0b65398269aae00ed1115d091e38c0f3 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -1704,9 +1704,16 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         if (dev.btc.core.world.WorldTickLoop.PARALLEL) ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this, "Cannot add a player off the thread of its world"); // BTCCore - parallel-world-ticking
+         Entity existing = this.getEntity(player.getUUID());
+         if (existing != null) {
+-            LOGGER.warn("Force-added player with duplicate UUID {}", player.getUUID());
++            // BTCCore start - Scissors-ASP patch 0002: an entity that is not a player can hold the UUID of the joining player, it is discarded and not cast
+             existing.unRide();
+-            this.removePlayerImmediately((ServerPlayer)existing, Entity.RemovalReason.DISCARDED);
++            if (existing instanceof ServerPlayer existingPlayer) {
++                LOGGER.warn("Force-added player with duplicate UUID {}", player.getUUID());
++                this.removePlayerImmediately(existingPlayer, Entity.RemovalReason.DISCARDED);
++            } else {
++                LOGGER.warn("Discarding {} with duplicate player UUID {} before adding the player", existing.getType(), player.getUUID());
++                existing.discard();
++            }
++            // BTCCore end
+         }
+ 
+         this.moonrise$getEntityLookup().addNewEntity(player); // Paper - rewrite chunk system
