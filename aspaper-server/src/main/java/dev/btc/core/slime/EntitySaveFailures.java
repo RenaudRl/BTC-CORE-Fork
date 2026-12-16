@@ -11,6 +11,7 @@ public final class EntitySaveFailures {
 
     private static final AtomicLong KEPT = new AtomicLong();
     private static final AtomicLong LOST = new AtomicLong();
+    private static final AtomicLong RESET_BLOCK_ENTITIES = new AtomicLong();
 
     private EntitySaveFailures() {
     }
@@ -23,6 +24,16 @@ public final class EntitySaveFailures {
     /** An entity could not be saved and was never saved before: it is not in the chunk that was written. Any thread. */
     public static void lost() {
         LOST.incrementAndGet();
+    }
+
+    /** A block entity could not be saved: it is written empty, or left out, and its container is rebuilt empty at the next load. Any thread. */
+    public static void blockEntityReset() {
+        RESET_BLOCK_ENTITIES.incrementAndGet();
+    }
+
+    /** Block entities that could not be saved since the server started. */
+    public static long blockEntitiesResetCount() {
+        return RESET_BLOCK_ENTITIES.get();
     }
 
     /** Entities written with their last known state instead of their current one. */

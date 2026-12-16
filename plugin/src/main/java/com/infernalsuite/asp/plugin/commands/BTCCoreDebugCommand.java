@@ -103,6 +103,10 @@ public class BTCCoreDebugCommand implements BasicCommand {
         sender.sendMessage(Component.text("  Entities that failed to save: ", NamedTextColor.GRAY)
             .append(Component.text(entitiesLost + " left out, " + entitiesKept + " kept at their last saved state",
                 entitiesLost == 0 ? NamedTextColor.GREEN : NamedTextColor.RED)));
+        final long blockEntitiesReset = dev.btc.core.slime.EntitySaveFailures.blockEntitiesResetCount();
+        sender.sendMessage(Component.text("  Block entities that failed to save: ", NamedTextColor.GRAY)
+            .append(Component.text(blockEntitiesReset + " written empty or left out",
+                blockEntitiesReset == 0 ? NamedTextColor.GREEN : NamedTextColor.RED)));
 
         // Performance
         sender.sendMessage(Component.text("\n── Performance ──", NamedTextColor.AQUA));

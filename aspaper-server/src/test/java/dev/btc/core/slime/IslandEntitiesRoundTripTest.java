@@ -310,6 +310,49 @@ class IslandEntitiesRoundTripTest {
             island.world.getChunk(CHUNK_X, CHUNK_Z).getTileEntities(), "the block entity that can be saved is kept");
     }
 
+    /**
+     * A chest that cannot be saved: the block stays, empty. Putting its last saved content back would give a player the items
+     * taken out since (empty the chest, make its save fail). The old content goes to the log, in full, once for that position.
+     */
+    @Test
+    void a_block_entity_that_cannot_be_saved_stays_empty_and_its_old_content_is_logged_once() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        island.populate();
+        island.promote();
+        BlockPos chestPos = new BlockPos(CHUNK_X * 16 + 1, 64, CHUNK_Z * 16 + 1);
+        CompoundTag full = blockEntityTag("minecraft:chest", chestPos);
+        ListTag items = new ListTag();
+        CompoundTag diamonds = new CompoundTag();
+        diamonds.putInt("Slot", 0);
+        diamonds.putString("id", "minecraft:diamond");
+        diamonds.putInt("count", 5);
+        items.add(diamonds);
+        full.put("Items", items);
+        AtomicBoolean broken = new AtomicBoolean();
+        net.minecraft.world.level.block.entity.BlockEntity chest = mock(net.minecraft.world.level.block.entity.BlockEntity.class);
+        when(chest.saveWithFullMetadata(any(net.minecraft.core.HolderLookup.Provider.class))).thenAnswer(call -> {
+            if (broken.get()) throw new IllegalStateException("an item component that cannot be encoded");
+            return full.copy();
+        });
+        island.addBlockEntity(chestPos, chest);
+        long reset = EntitySaveFailures.blockEntitiesResetCount();
+
+        try (MockedStatic<net.minecraft.server.MinecraftServer> server = serverWithRegistries(); LogCapture log = new LogCapture(NMSSlimeChunk.class)) {
+            NMSSlimeChunk live = island.chunk.getNmsSlimeChunk();
+            assertEquals(1, live.getTileEntities().size(), "a first save goes well: the old content is known");
+            broken.set(true);
+            List<net.kyori.adventure.nbt.CompoundBinaryTag> saved = live.getTileEntities();
+            live.getTileEntities(); // saved again: still failing
+
+            assertEquals(List.of(net.kyori.adventure.nbt.CompoundBinaryTag.builder().putString("id", "minecraft:chest")
+                .putInt("x", chestPos.getX()).putInt("y", chestPos.getY()).putInt("z", chestPos.getZ()).build()), saved,
+                "the block entity is there, with nothing in it");
+            List<String> reports = log.errors().stream().filter(line -> line.contains("minecraft:diamond")).toList();
+            assertEquals(1, reports.size(), "the old content is logged in full, once for that position: " + log.errors());
+        }
+        assertEquals(reset + 2, EntitySaveFailures.blockEntitiesResetCount(), "every failure is counted");
+    }
+
     /** The conversion throws elsewhere: the scheduled ticks, or the blocks themselves (then the copy stored before is kept). */
     @ParameterizedTest
     @ValueSource(strings = {"ticks", "sections"})

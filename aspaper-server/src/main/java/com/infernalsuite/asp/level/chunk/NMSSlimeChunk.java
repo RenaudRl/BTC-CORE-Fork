@@ -49,6 +49,10 @@ public class NMSSlimeChunk implements SlimeChunk {
      * replaced at every save. Written by the thread that saves the chunk, concurrent in case a save runs beside another.
      */
     private final Map<UUID, CompoundBinaryTag> lastSaved = new ConcurrentHashMap<>();
+    /** BTC-CORE (6.2): the same for block entities, by packed block position: only to log what a block entity held when it can no longer be saved. */
+    private final Map<Long, CompoundBinaryTag> lastTileEntities = new ConcurrentHashMap<>();
+    /** BTC-CORE (6.2): the positions whose failure was logged, so that a block entity that keeps failing does not fill the log at every save. */
+    private final Set<Long> reportedTileEntities = ConcurrentHashMap.newKeySet();
 
     public NMSSlimeChunk(LevelChunk chunk, SlimeChunk reference) {
         this.chunk = chunk;
@@ -67,6 +71,11 @@ public class NMSSlimeChunk implements SlimeChunk {
             for (CompoundBinaryTag stored : reference.getEntities()) {
                 UUID id = uuidOf(stored);
                 if (id != null) this.lastSaved.put(id, stored);
+            }
+        }
+        if (reference != null && !(reference instanceof NMSSlimeChunk) && reference.getTileEntities() != null) {
+            for (CompoundBinaryTag stored : reference.getTileEntities()) {
+                this.lastTileEntities.put(net.minecraft.core.BlockPos.asLong(stored.getInt("x"), stored.getInt("y"), stored.getInt("z")), stored);
             }
         }
     }
@@ -147,23 +156,56 @@ public class NMSSlimeChunk implements SlimeChunk {
 
     @Override
     public List<CompoundBinaryTag> getTileEntities() {
-        Collection<BlockEntity> blockEntities = this.chunk.blockEntities.values();
+        Map<net.minecraft.core.BlockPos, BlockEntity> blockEntities = this.chunk.blockEntities;
         List<CompoundBinaryTag> tileEntities = new ArrayList<>(blockEntities.size());
+        Set<Long> present = new HashSet<>();
 
-        for (BlockEntity entity : blockEntities) {
+        for (Map.Entry<net.minecraft.core.BlockPos, BlockEntity> held : blockEntities.entrySet()) {
+            long position = held.getKey().asLong();
+            present.add(position);
+            BlockEntity entity = held.getValue();
             // BTC-CORE (6.2): one block entity that cannot be saved no longer fails the whole chunk - at its unload
-            // that cost the chunk its mobs and the rest of the unload batch, at a world save the whole save. It is
-            // left out and reported, as an entity that cannot be saved is (getEntities).
+            // that cost the chunk its mobs and the rest of the unload batch, at a world save the whole save.
             try {
                 CompoundTag entityNbt = entity.saveWithFullMetadata(net.minecraft.server.MinecraftServer.getServer().registryAccess());
-                tileEntities.add(Converter.convertTag(entityNbt));
+                CompoundBinaryTag saved = Converter.convertTag(entityNbt);
+                tileEntities.add(saved);
+                this.lastTileEntities.put(position, saved);
+                this.reportedTileEntities.remove(position);
             } catch (final Exception e) {
-                LOGGER.error("Could not save the block entity {} at {} of chunk {}: it is left out of the chunk's data",
-                        entity.getType(), entity.getBlockPos(), this.chunk.getPos(), e);
+                resetBlockEntity(position, entity, e, tileEntities);
             }
         }
+        this.lastTileEntities.keySet().retainAll(present);
+        this.reportedTileEntities.retainAll(present);
 
         return tileEntities;
+    }
+
+    /**
+     * BTC-CORE (6.2): {@code entity} could not be saved. The block stays, with nothing in it: restoring what it last held
+     * would give back what a player took out since (empty a chest, make its save fail). What it held, from its last save,
+     * goes to the log in full - once for that position - for an admin to restore by hand. With no earlier copy to take the
+     * block entity's type from, it is left out, and the block gets a new, empty one at its next load.
+     */
+    private void resetBlockEntity(long position, BlockEntity entity, Exception failure, List<CompoundBinaryTag> tileEntities) {
+        EntitySaveFailures.blockEntityReset();
+        CompoundBinaryTag known = this.lastTileEntities.get(position);
+        boolean first = this.reportedTileEntities.add(position);
+        if (known == null) {
+            if (first) {
+                LOGGER.error("Could not save the block entity {} at {} in world {} (chunk {}), and no earlier copy of it is known: it is left out "
+                        + "of the chunk's data.", entity.getType(), net.minecraft.core.BlockPos.of(position), this.worldName(), this.chunk.getPos(), failure);
+            }
+            return;
+        }
+        tileEntities.add(CompoundBinaryTag.builder().putString("id", known.getString("id"))
+                .putInt("x", known.getInt("x")).putInt("y", known.getInt("y")).putInt("z", known.getInt("z")).build());
+        if (first) {
+            LOGGER.error("Could not save the block entity {} at {} in world {} (chunk {}): it is written EMPTY. What it held when it was last "
+                    + "saved, to restore by hand: {}", entity.getType(), net.minecraft.core.BlockPos.of(position), this.worldName(),
+                    this.chunk.getPos(), snbt(known), failure);
+        }
     }
 
     @Override
