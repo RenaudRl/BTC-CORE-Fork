@@ -243,6 +243,15 @@ public class SlimeInMemoryWorld implements SlimeWorld, SlimeWorldInstance {
         this.unreadableChunks.add(Util.chunkPosition(x, z));
     }
 
+    /**
+     * BTC-CORE (6.7): chunk {@code x, z} loaded well. A failed load that came before it left its marker, and its empty chunk
+     * may never have been unloaded to consume it (the load was given up or retried): the chunk that loaded well must be
+     * stored at its own unload, or the whole session in it is lost. Any thread.
+     */
+    public void markReadable(int x, int z) {
+        this.unreadableChunks.remove(Util.chunkPosition(x, z));
+    }
+
     @Override
     public SlimeChunk getChunk(int x, int z) {
         return this.chunkStorage.get(Util.chunkPosition(x, z));

@@ -65,6 +65,7 @@ public final class ChunkDataLoadTask implements CommonLoadTask {
     private ChunkAccess runOnMain(final SlimeChunk data) {
         try {
             LevelChunk chunk = this.world.slimeInstance.createChunk(chunkX, chunkZ, data);
+            this.world.slimeInstance.markReadable(chunkX, chunkZ); // BTC-CORE (6.7): an earlier failure of this position no longer applies
             return new ImposterProtoChunk(chunk, false);
         } catch (final Exception e) {
             // BTC-CORE (6.7): the empty chunk keeps the world going, but must never be stored over the data it stands

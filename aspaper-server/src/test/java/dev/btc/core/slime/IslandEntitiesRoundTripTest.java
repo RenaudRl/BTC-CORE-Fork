@@ -417,6 +417,39 @@ class IslandEntitiesRoundTripTest {
         assertSame(stored, island.world.getChunk(CHUNK_X, CHUNK_Z), "the stored chunk, its blocks and its mobs, is kept as it was");
     }
 
+    /**
+     * A load that failed and then succeeded: the chunk that stood in for the unreadable data was never unloaded (the load was
+     * given up, or retried), so the marker of the failure is still there when the chunk that loaded well is unloaded - and
+     * the unload, believing it holds the empty chunk, stored nothing: everything done in that session was lost.
+     */
+    @Test
+    void a_chunk_that_loads_well_after_a_failed_load_is_stored_at_its_unload() throws Exception {
+        SlimePropertyMap properties = new SlimePropertyMap();
+        properties.setValue(SlimeProperties.CHUNK_PRUNING, "never");
+        com.infernalsuite.asp.api.world.SlimeChunk stored = SlimeFixtures.chunk(CHUNK_X, CHUNK_Z)
+            .sections(SlimeFixtures.section(SlimeFixtures.blockStates(SlimeFixtures.STONE), SlimeFixtures.biomes(SlimeFixtures.PLAINS), null, null))
+            .entities(SlimeFixtures.entity("minecraft:pig", 10.0))
+            .build();
+        Island island = new Island("island", SlimeFixtures.world(properties, stored));
+        when(island.level.getMinY()).thenReturn(-64);
+        when(island.level.getHeight()).thenReturn(384);
+        when(island.level.getMinSectionY()).thenReturn(-4);
+        when(island.level.getMaxSectionY()).thenReturn(19);
+        when(island.level.getSectionsCount()).thenReturn(24);
+        when(island.level.palettedContainerFactory()).thenReturn(net.minecraft.world.level.chunk.PalettedContainerFactory.create(registries));
+        setField(net.minecraft.world.level.Level.class, island.level, "chunkPacketBlockController",
+            io.papermc.paper.antixray.ChunkPacketBlockController.NO_OPERATION_INSTANCE);
+        island.world.markUnreadable(CHUNK_X, CHUNK_Z); // an earlier load of this chunk failed, and its chunk was never unloaded
+
+        try (MockedStatic<net.minecraft.server.MinecraftServer> server = serverWithRegistries()) {
+            island.loadChunkData(); // this load goes well
+            island.world.unload(island.chunk, island.slices, null);
+        }
+
+        org.junit.jupiter.api.Assertions.assertNotSame(stored, island.world.getChunk(CHUNK_X, CHUNK_Z),
+            "the chunk that loaded well is stored at its unload, whatever an earlier load did");
+    }
+
     /** Two block states and a packed array three longs long, where 4096 indices need 256: what a truncated file gives. */
     private static net.kyori.adventure.nbt.CompoundBinaryTag truncatedBlockStates() {
         net.kyori.adventure.nbt.CompoundBinaryTag complete = SlimeFixtures.blockStates(SlimeFixtures.STONE, "minecraft:dirt");
