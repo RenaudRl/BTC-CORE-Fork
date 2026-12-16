@@ -114,6 +114,25 @@ class OversizedComponentReportTest {
     }
 
     @Test
+    void a_holder_chosen_by_a_client_cannot_forge_a_second_line_of_the_log() {
+        RegistryOps<Tag> ops = RegistryHelper.registryAccess().createSerializationContext(NbtOps.INSTANCE);
+        ItemStack stack = new ItemStack(Items.DIAMOND_SWORD);
+        stack.set(DataComponents.CUSTOM_DATA, heavyCustomData());
+        stack.set(DataComponents.CUSTOM_MODEL_DATA, lightModelData());
+        Object previous = ItemSanitationContext.enterHolder("Steve\n[12:00:00 ERROR]: forged line\u001b[31m");
+        try {
+            ItemStack.CODEC.encodeStart(ops, stack).getOrThrow();
+        } finally {
+            ItemSanitationContext.exitHolder(previous);
+        }
+
+        assertEquals(1, this.capture.lines.size(), this.capture.lines.toString());
+        String line = this.capture.lines.getFirst();
+        assertTrue(line.chars().noneMatch(Character::isISOControl), "no control character in the line: " + line);
+        assertTrue(line.contains("Steve?[12:00:00 ERROR]: forged line?"), line);
+    }
+
+    @Test
     void the_context_is_given_back_after_a_codec_so_a_later_line_does_not_name_a_stale_item() {
         RegistryOps<Tag> ops = RegistryHelper.registryAccess().createSerializationContext(NbtOps.INSTANCE);
         ItemStack stack = new ItemStack(Items.DIAMOND_SWORD);
