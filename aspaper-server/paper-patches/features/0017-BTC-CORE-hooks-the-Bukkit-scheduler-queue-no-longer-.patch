@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 04:34:20 +0100
+Subject: [PATCH] BTC-CORE hooks: the Bukkit scheduler queue no longer keeps
+ its last drained task
+
+Ported from PaperMC/Paper#14571 (not merged, closed with a batch of PRs; author SubQ Savant under the direction of @MSedgeMC, GPL-3.0-only), fix for PaperMC/Paper#10029: parsePending() ended with head = lastTask, so the last drained task, its Runnable, plugin and class loader stayed reachable until another task was scheduled. The head is now moved to an empty sentinel with a CAS on the tail, so a concurrent addTask keeps the old head. Bug fix, no key.
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
+index 7ffb7a210bf840009158d5e4364dad78221ded6c..5c99deb7e99972a77a086a29fd97dd3c01037c5f 100644
+--- a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
++++ b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
+@@ -560,6 +560,16 @@ public class CraftScheduler implements BukkitScheduler {
+             head = task.getNext();
+             task.setNext(null);
+         }
++        // BTC-CORE start - PaperMC/Paper#14571: do not keep the last drained task (and its plugin's class loader) alive through the head
++        if (lastTask != this.head) { // the local head was walked up to lastTask by the loop above
++            final CraftTask newHead = new CraftTask();
++            // Only when no task was added meanwhile: a failed CAS keeps the old head, the next parse moves it on
++            if (this.tail.compareAndSet(lastTask, newHead)) {
++                this.head = newHead;
++                return;
++            }
++        }
++        // BTC-CORE end
+         this.head = lastTask;
+     }
+ 
