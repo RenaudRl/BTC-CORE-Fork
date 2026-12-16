@@ -51,7 +51,8 @@ public final class WorldLeaseKeeperCheck {
         leaseHeldByAnotherServerIsRefused();
         unloadReleasesOnlyAfterTheLastSaveAndOffTheRenewalThread();
         reReadWaitsForThePendingReleaseThenFencesIt();
-        saveThatNeverEndsStillReleasesAfterTheTimeout();
+        lastSaveThatOutlastsTheTimeoutKeepsTheLeaseUntilItLands();
+        stopDoesNotWaitForeverForALastSaveThatNeverEnds();
         leaseReadButNeverLoadedIsGivenBackAfterOneRenewal();
         leaseTakenOverIsReportedLostAndNeverTakenBack();
         leaseDroppedOnAFreeWorldIsLostNotTakenBack();
@@ -137,12 +138,37 @@ public final class WorldLeaseKeeperCheck {
         f.close();
     }
 
-    private static void saveThatNeverEndsStillReleasesAfterTheTimeout() throws Exception {
+    /**
+     * 6.10: a last save still running past the timeout keeps its lease until it lands. Released at the timeout, the
+     * lease let the late save be refused by the source: the last state of the island was lost.
+     */
+    private static void lastSaveThatOutlastsTheTimeoutKeepsTheLeaseUntilItLands() throws Exception {
         final Fixture f = new Fixture(false, SHORT_SAVE_TIMEOUT);
         final long generation = f.keeper.acquire(f.loader, ISLAND);
-        f.keeper.releaseAfter(f.loader, ISLAND, generation, new CompletableFuture<>())
-                .get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
-        check(f.loader.heldLocks().isEmpty(), "a save that never ends does not keep the island locked forever");
+        final CompletableFuture<Void> lastSave = new CompletableFuture<>();
+        final CompletableFuture<Void> release = f.keeper.releaseAfter(f.loader, ISLAND, generation, lastSave);
+
+        Thread.sleep(SHORT_SAVE_TIMEOUT.toMillis() + STILL_BLOCKED_MS);
+        check(!release.isDone() && Long.valueOf(generation).equals(f.loader.heldLocks().get(ISLAND)),
+                "a last save still running past the timeout keeps the lease it writes under");
+        f.keeper.renew(f.loader);
+        f.keeper.renew(f.loader);
+        f.drainReleases();
+        check(f.loader.heldLocks().containsKey(ISLAND), "and the lease is not given back as unused meanwhile");
+
+        lastSave.complete(null);
+        release.get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+        check(f.loader.heldLocks().isEmpty(), "the lease is released once the late save has landed");
+        f.close();
+    }
+
+    /** 6.10: a stop does not wait for ever for a last save that never ends; the lease is released all the same. */
+    private static void stopDoesNotWaitForeverForALastSaveThatNeverEnds() throws Exception {
+        final Fixture f = new Fixture(true, SHORT_SAVE_TIMEOUT);
+        final long generation = f.keeper.acquire(f.loader, ISLAND);
+        f.keeper.releaseAfter(f.loader, ISLAND, generation, new CompletableFuture<>());
+        CompletableFuture.runAsync(() -> f.keeper.shutdown(() -> { })).get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+        check(f.loader.releaseAllCalls.get() == 1 && f.loader.heldLocks().isEmpty(), "the stop releases every lease");
         f.close();
     }
 

@@ -60,8 +60,13 @@ public class AdvancedSlimePaper implements AdvancedSlimePaperAPI {
 
     private final Map<String, SlimeWorldInstance> loadedWorlds = new ConcurrentHashMap<>();
 
-    /** BTC-CORE (AD-096): the longest the release of an unloaded world waits for its last save. */
+    /**
+     * BTC-CORE (AD-096, 6.10): how long the last save of an unloaded world runs before it is reported (its lease is
+     * kept until it lands), and the longest a read, a migration or the save of a copy of a world waits for it.
+     */
     private static final Duration LAST_SAVE_TIMEOUT = Duration.ofSeconds(60);
+    /** BTC-CORE (6.10): the saves still being written, by world name, whatever the source (the file source holds no lease). */
+    private final dev.btc.core.slime.PendingSaves pendingSaves = new dev.btc.core.slime.PendingSaves();
     /** BTC-CORE (AD-096): the longest the exit safety net waits for the server to finish stopping. */
     private static final Duration SERVER_STOP_WAIT = Duration.ofSeconds(60);
     /** BTC-CORE (AD-096): rounds of teleports out of a world that lost its lease, before players are kicked. */
@@ -113,6 +118,9 @@ public class AdvancedSlimePaper implements AdvancedSlimePaperAPI {
         Objects.requireNonNull(worldName, "World name cannot be null");
         Objects.requireNonNull(propertyMap, "Properties cannot be null");
 
+        // BTC-CORE (6.10): never read a world whose last save is still being written, read-only or not, leased or not.
+        // Inspired by ScissorsMC/Scissors-ASP e27e02093b (GPL-3.0).
+        pendingSaves.await(worldName, LAST_SAVE_TIMEOUT);
         long start = System.currentTimeMillis();
 
         // BTC-CORE (AD-096): the lease comes before the read, so what is read is what the previous
@@ -272,6 +280,7 @@ public class AdvancedSlimePaper implements AdvancedSlimePaperAPI {
             }
             LOGGER.info("Saving unloaded world {}...", world.getName());
             Objects.requireNonNull(world.getLoader(), "World loader cannot be null");
+            pendingSaves.await(world.getName(), LAST_SAVE_TIMEOUT); // BTC-CORE (6.10): an older save still being written never lands over this one
             long start = System.currentTimeMillis();
 
             byte[] serializedWorld = SlimeSerializer.serialize(world);
@@ -336,6 +345,7 @@ public class AdvancedSlimePaper implements AdvancedSlimePaperAPI {
             throw new WorldAlreadyExistsException(worldName);
         }
 
+        pendingSaves.await(worldName, LAST_SAVE_TIMEOUT); // BTC-CORE (6.10): migrate the last save, and leave no save behind to land after the delete
         byte[] serializedWorld = currentLoader.readWorld(worldName);
         if (newLoader instanceof LockableSlimeLoader lockable) {
             // BTC-CORE (AD-096): created leased, then given back at once: nothing loads it here.
@@ -400,6 +410,14 @@ public class AdvancedSlimePaper implements AdvancedSlimePaperAPI {
      */
     private void registerWorld(SlimeWorldInstance world) {
         this.loadedWorlds.put(world.getName(), world);
+    }
+
+    /**
+     * BTC-CORE (6.10): {@code save} of world {@code worldName} is being written: reads, migrations and saves of a copy
+     * of that world wait for it. Called for every save a Slime level submits. Never blocks; any thread.
+     */
+    public void trackSave(String worldName, CompletableFuture<?> save) {
+        this.pendingSaves.track(worldName, save);
     }
 
     public void onWorldUnload(String name) {

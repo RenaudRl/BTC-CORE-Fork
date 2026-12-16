@@ -34,8 +34,9 @@ import java.util.function.Predicate;
  *   <li>every source it tracks is renewed in one grouped statement per renewal period, on the
  *       renewal executor; a lease the source no longer grants is lost for good and reported to
  *       {@code onLost}, never taken back;</li>
- *   <li>a world unloaded is released once its last save has completed, on the release executor —
- *       the renewal thread never waits for a save;</li>
+ *   <li>a world unloaded is released once its last save has completed, however long it takes
+ *       (reported in ERROR past the last-save timeout), on the release executor — the renewal
+ *       thread never waits for a save;</li>
  *   <li>a lease held but not used by a loaded world for a full renewal period (read but never
  *       loaded) is given back — never one whose world is being loaded;</li>
  *   <li>a load that ends with its instance writing under a generation no longer held reports the
@@ -74,7 +75,8 @@ public final class WorldLeaseKeeper {
      * @param releaser        runs releases; may block on the source
      * @param isLoaded        whether a world is currently loaded on this server
      * @param onLost          told, on the renewal thread, of each world whose lease was lost
-     * @param lastSaveTimeout the longest a release waits for the last save of an unloaded world
+     * @param lastSaveTimeout how long the last save of an unloaded world runs before it is reported
+     *                        in ERROR, and the longest a stop waits for it
      */
     public WorldLeaseKeeper(ScheduledExecutorService renewer, Executor releaser, Predicate<String> isLoaded,
                             Consumer<String> onLost, Duration lastSaveTimeout) {
@@ -168,20 +170,24 @@ public final class WorldLeaseKeeper {
 
     /**
      * Releases lease {@code generation} on {@code worldName} once {@code lastSave} has completed,
-     * or after the last-save timeout — a save landing later is then refused, never written over a
-     * newer holder. Never blocks the caller.
+     * however long it takes: released earlier, the lease would get that save refused by the
+     * source, and the last state of the world lost (6.10). A last save still running after the
+     * last-save timeout is reported in ERROR; the lease stays held and renewed until it lands
+     * (a source answers or fails within its own socket timeout). Never blocks the caller.
      */
     public CompletableFuture<Void> releaseAfter(LockableSlimeLoader loader, String worldName, long generation,
                                                 CompletableFuture<?> lastSave) {
-        final CompletableFuture<Void> release = lastSave.copy()
+        lastSave.copy()
                 .orTimeout(lastSaveTimeout.toMillis(), TimeUnit.MILLISECONDS)
-                .handle((ignored, failure) -> {
+                .whenComplete((ignored, failure) -> {
                     if (unwrap(failure) instanceof TimeoutException) {
-                        LOGGER.warn("The last save of world {} did not finish within {}; its lease is released anyway, "
-                                + "and that save will be refused if it lands later.", worldName, lastSaveTimeout);
+                        LOGGER.error("The last save of world {} has not finished within {}: its lease is kept until it "
+                                + "lands, so that it is written and not refused; the world cannot be read meanwhile.",
+                                worldName, lastSaveTimeout);
                     }
-                    return (Void) null; // a failed save was already logged by its task
-                })
+                });
+        final CompletableFuture<Void> release = lastSave.copy()
+                .handle((ignored, failure) -> (Void) null) // a failed save was already logged by its task
                 .thenRunAsync(() -> releaseQuietly(loader, worldName, generation), releaser);
         pendingReleases.put(worldName, release);
         release.whenComplete((ignored, failure) -> pendingReleases.remove(worldName, release));
@@ -220,8 +226,19 @@ public final class WorldLeaseKeeper {
         } catch (RuntimeException failure) {
             LOGGER.error("The final saves of the leased worlds did not all complete", failure);
         }
-        for (CompletableFuture<Void> pending : List.copyOf(pendingReleases.values())) {
-            pending.join(); // bounded by the last-save timeout, and a release never throws
+        for (Map.Entry<String, CompletableFuture<Void>> pending : List.copyOf(pendingReleases.entrySet())) {
+            try {
+                pending.getValue().get(lastSaveTimeout.toMillis(), TimeUnit.MILLISECONDS); // a release never throws
+            } catch (TimeoutException stillWriting) {
+                // The stop does not wait for ever: the grouped release below fences that save out.
+                LOGGER.error("The last save of world {} was still being written when its lease was released at shutdown: "
+                        + "if it lands later, the source refuses it.", pending.getKey());
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (java.util.concurrent.ExecutionException unreachable) {
+                LOGGER.warn("The release of world {} failed at shutdown", pending.getKey(), unreachable);
+            }
         }
         for (LockableSlimeLoader loader : tracked.keySet()) {
             try {

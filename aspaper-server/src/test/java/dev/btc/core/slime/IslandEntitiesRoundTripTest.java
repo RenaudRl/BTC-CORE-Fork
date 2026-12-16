@@ -2,6 +2,7 @@ package dev.btc.core.slime;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -16,7 +17,10 @@ import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.ChunkEntitySlic
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
+import com.infernalsuite.asp.AdvancedSlimePaper;
 import com.infernalsuite.asp.SlimeNMSBridgeImpl;
+import com.infernalsuite.asp.api.exceptions.UnknownWorldException;
+import com.infernalsuite.asp.api.loaders.SlimeLoader;
 import com.infernalsuite.asp.api.world.SlimeWorld;
 import com.infernalsuite.asp.api.world.properties.SlimeProperties;
 import com.infernalsuite.asp.api.world.properties.SlimePropertyMap;
@@ -27,11 +31,15 @@ import com.infernalsuite.asp.level.chunk.NMSSlimeChunk;
 import com.infernalsuite.asp.level.chunk.SlimeChunkLevel;
 import com.infernalsuite.asp.level.moonrise.SlimeEntityDataLoader;
 import com.infernalsuite.asp.serialization.slime.SlimeSerializer;
+import com.infernalsuite.asp.serialization.slime.reader.SlimeWorldReaderRegistry;
+import com.infernalsuite.asp.skeleton.SkeletonSlimeWorld;
 import com.mojang.datafixers.util.Either;
 import io.papermc.paper.configuration.ConfigurationPart;
 import io.papermc.paper.configuration.WorldConfiguration;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -42,7 +50,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import net.kyori.adventure.nbt.StringBinaryTag;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.RegistryAccess;
@@ -191,6 +204,85 @@ class IslandEntitiesRoundTripTest {
         assertSurvived(scene, reloaded);
     }
 
+    // ------------------------------------------------------------------ 6.10: the world is read again while its last save is still written
+
+    /**
+     * The unload save of an island is written on the save pool, after the world has left the server. Islands use the
+     * {@code file} source in production, which holds no lease: nothing used to make a read wait for that write, so a
+     * player who came back at once got the island as it was before, and the late write was then overwritten.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void a_world_read_again_right_after_its_unload_save_has_the_mobs_of_that_save(boolean readOnly) throws Exception {
+        SlowLoader loader = new SlowLoader(storage.resolve("islands"));
+        Island island = new Island(RACE_WORLD, storedEmptyWorld(loader));
+        Scene scene = island.populate();
+        island.unload();
+
+        CompletableFuture<?> lastSave = loader.holdNextWrite(island::save);
+        CompletableFuture<SlimeWorld> reread = CompletableFuture.supplyAsync(() -> readWorld(loader, readOnly));
+        Thread.sleep(STILL_BLOCKED_MS);
+        assertFalse(reread.isDone(), "the read waits for the save still being written");
+
+        loader.releaseWrite();
+        lastSave.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        assertSurvived(scene, new Island(RACE_WORLD, reread.get(WAIT_SECONDS, TimeUnit.SECONDS)).loadAll());
+    }
+
+    @Test
+    void a_world_migrated_right_after_its_unload_save_takes_the_mobs_of_that_save_and_leaves_nothing_behind() throws Exception {
+        SlowLoader from = new SlowLoader(storage.resolve("from"));
+        SlowLoader to = new SlowLoader(storage.resolve("to"));
+        Island island = new Island(RACE_WORLD, storedEmptyWorld(from));
+        Scene scene = island.populate();
+        island.unload();
+
+        CompletableFuture<?> lastSave = from.holdNextWrite(island::save);
+        CompletableFuture<Void> migration = CompletableFuture.runAsync(() -> {
+            try {
+                AdvancedSlimePaper.instance().migrateWorld(RACE_WORLD, from, to);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Thread.sleep(STILL_BLOCKED_MS);
+        assertFalse(migration.isDone(), "the migration waits for the save still being written");
+
+        from.releaseWrite();
+        lastSave.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        migration.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        assertFalse(from.worldExists(RACE_WORLD), "the late save does not bring the world back to the source it left");
+        SlimeWorld migrated = SlimeWorldReaderRegistry.readWorld(to, RACE_WORLD, to.readWorld(RACE_WORLD), new SlimePropertyMap(), false);
+        assertSurvived(scene, new Island(RACE_WORLD, migrated).loadAll());
+    }
+
+    @Test
+    void a_copy_saved_after_an_unload_save_is_not_overwritten_by_it() throws Exception {
+        SlowLoader loader = new SlowLoader(storage.resolve("islands"));
+        Island island = new Island(RACE_WORLD, storedEmptyWorld(loader));
+        island.populate();
+        island.unload();
+
+        CompletableFuture<?> lastSave = loader.holdNextWrite(island::save);
+        SkeletonSlimeWorld newer = emptyWorld(loader);
+        newer.getExtraData().put("btc_copy", StringBinaryTag.stringBinaryTag("newer"));
+        CompletableFuture<Void> explicit = CompletableFuture.runAsync(() -> {
+            try {
+                AdvancedSlimePaper.instance().saveWorld(newer);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Thread.sleep(STILL_BLOCKED_MS);
+        loader.releaseWrite();
+        lastSave.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        explicit.get(WAIT_SECONDS, TimeUnit.SECONDS);
+
+        SlimeWorld onDisk = SlimeWorldReaderRegistry.readWorld(loader, RACE_WORLD, loader.readWorld(RACE_WORLD), new SlimePropertyMap(), false);
+        assertEquals(StringBinaryTag.stringBinaryTag("newer"), onDisk.getExtraData().get("btc_copy"),
+            "the copy saved last is the one on disk, not the older unload save that was still being written");
+    }
+
     // ------------------------------------------------------------------ what survives
 
     private static void assertSurvived(Scene scene, List<Entity> reloaded) throws Exception {
@@ -317,6 +409,11 @@ class IslandEntitiesRoundTripTest {
             this.level = newLevel(name);
             this.world = new SlimeInMemoryWorld(new SlimeBootstrap(initial), level);
             when(level.getSlimeInstance()).thenReturn(world);
+            // What the constructor of a SlimeLevelInstance sets and its saves and chunk loads read.
+            setField(ServerLevel.class, level, "slimeInstance", world);
+            setField(SlimeLevelInstance.class, level, "saveLock", new Object());
+            setField(SlimeLevelInstance.class, level, "saves", new SaveChain());
+            setField(SlimeLevelInstance.class, level, "saveAlignment", new dev.btc.core.playerdata.SaveAlignment(System::nanoTime));
             this.slices = new ChunkEntitySlices(level, CHUNK_X, CHUNK_Z, FullChunkStatus.FULL, null, -4, 19);
             this.chunk = newChunk(level);
             wireChunkHolder(level, slices);
@@ -354,6 +451,122 @@ class IslandEntitiesRoundTripTest {
             byte[] file = SlimeSerializer.serialize(world.getSerializableCopy());
             SlimeWorld read = SlimeFixtures.read(file);
             return new Island(name, read);
+        }
+
+        /** A save of the world, as every save of a Slime level is made: SlimeLevelInstance#saveInternal, written on the save pool. */
+        CompletableFuture<?> save() {
+            try {
+                java.lang.reflect.Method saveInternal = SlimeLevelInstance.class.getDeclaredMethod("saveInternal");
+                saveInternal.setAccessible(true);
+                return (CompletableFuture<?>) saveInternal.invoke(level);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        /** The entities of the island chunk, as {@link #load} serves them into this island's level. */
+        List<Entity> loadAll() throws Exception {
+            return load(level);
+        }
+    }
+
+    // ------------------------------------------------------------------ 6.10 helpers
+
+    private static final String RACE_WORLD = "btcsky_isle_race_0001";
+    private static final long STILL_BLOCKED_MS = 300L;
+    private static final long WAIT_SECONDS = 20L;
+
+    @org.junit.jupiter.api.io.TempDir
+    java.nio.file.Path storage;
+
+    private static SkeletonSlimeWorld emptyWorld(SlimeLoader loader) {
+        return new SkeletonSlimeWorld(RACE_WORLD, loader, false, new Long2ObjectOpenHashMap<>(), new ConcurrentHashMap<>(),
+            new SlimePropertyMap(), net.minecraft.SharedConstants.getCurrentVersion().dataVersion().version());
+    }
+
+    /** The island as it was in its source before the player built on it: no chunk, no mob. */
+    private static SkeletonSlimeWorld storedEmptyWorld(SlimeLoader loader) throws IOException {
+        SkeletonSlimeWorld world = emptyWorld(loader);
+        loader.saveWorld(RACE_WORLD, SlimeSerializer.serialize(world));
+        return world;
+    }
+
+    private static SlimeWorld readWorld(SlimeLoader loader, boolean readOnly) {
+        try {
+            return AdvancedSlimePaper.instance().readWorld(loader, RACE_WORLD, readOnly, new SlimePropertyMap());
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * A source that holds no lease, written as the production {@code file} loader writes (one file per world, opened and
+     * truncated, then written), whose next write can be held before it starts: a slow disk, a large island.
+     */
+    private static final class SlowLoader implements SlimeLoader {
+        private final java.nio.file.Path directory;
+        private final java.util.concurrent.atomic.AtomicBoolean holdNext = new java.util.concurrent.atomic.AtomicBoolean();
+        private final CountDownLatch held = new CountDownLatch(1);
+        private final CountDownLatch released = new CountDownLatch(1);
+
+        SlowLoader(java.nio.file.Path directory) throws IOException {
+            this.directory = java.nio.file.Files.createDirectories(directory);
+        }
+
+        /** Starts {@code save} with its write held; returns once the write is held. */
+        CompletableFuture<?> holdNextWrite(java.util.function.Supplier<CompletableFuture<?>> save) throws InterruptedException {
+            this.holdNext.set(true);
+            CompletableFuture<?> started = save.get();
+            assertTrue(this.held.await(WAIT_SECONDS, TimeUnit.SECONDS), "the save reaches its write");
+            return started;
+        }
+
+        void releaseWrite() {
+            this.released.countDown();
+        }
+
+        private java.io.File file(String worldName) {
+            return this.directory.resolve(worldName + ".slime").toFile();
+        }
+
+        @Override
+        public byte[] readWorld(String worldName) throws UnknownWorldException, IOException {
+            if (!worldExists(worldName)) throw new UnknownWorldException(worldName);
+            try (java.io.FileInputStream in = new java.io.FileInputStream(file(worldName))) {
+                return in.readAllBytes();
+            }
+        }
+
+        @Override
+        public boolean worldExists(String worldName) {
+            return file(worldName).exists();
+        }
+
+        @Override
+        public List<String> listWorlds() {
+            return List.of();
+        }
+
+        @Override
+        public void saveWorld(String worldName, byte[] serializedWorld) throws IOException {
+            if (this.holdNext.compareAndSet(true, false)) {
+                this.held.countDown();
+                try {
+                    if (!this.released.await(WAIT_SECONDS, TimeUnit.SECONDS)) throw new IOException("the held write was never released");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new java.io.InterruptedIOException();
+                }
+            }
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(file(worldName))) {
+                out.write(serializedWorld);
+            }
+        }
+
+        @Override
+        public void deleteWorld(String worldName) throws UnknownWorldException, IOException {
+            if (!worldExists(worldName)) throw new UnknownWorldException(worldName);
+            if (!file(worldName).delete()) throw new IOException("could not delete " + worldName);
         }
     }
 

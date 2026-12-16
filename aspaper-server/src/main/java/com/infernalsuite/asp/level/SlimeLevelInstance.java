@@ -345,6 +345,9 @@ public class SlimeLevelInstance extends ServerLevel {
                     throw new CompletionException(ex);
                 }
             }, WORLD_SAVER_SERVICE);
+            // BTC-CORE (6.10): known by world name from the moment it is submitted - the unload save outlives this
+            // instance, and the file source of the islands has no lease to make the next read wait for it.
+            AdvancedSlimePaper.instance().trackSave(slimeWorld.getName(), save);
             return save;
         }
     }
