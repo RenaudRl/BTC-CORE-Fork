@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 08:55:02 +0100
+Subject: [PATCH] BTC-CORE hooks: the state of a debug stick is not bounded by
+ the budget of a component (7.10)
+
+Ported from ScissorsMC/Scissors-ASP 70ecf94ad4 (Telesphoreo, GPL-3.0), patch 0010. A debug stick keeps one selected property per block type; its codec only takes registered blocks and their real properties, so the registry bounds it, and the budget of a component must not erase it. The stick has the byte allowance of the books for a client, and is not measured at the encode and at the decode from storage (the storage decode is not in Scissors' commit).
+
+diff --git a/net/minecraft/core/component/DataComponentPatch.java b/net/minecraft/core/component/DataComponentPatch.java
+index d93641951e1ca00429538e9f1fa639859102b432..3b9e96c3e61c9500796fc5a074689020142e9b24 100644
+--- a/net/minecraft/core/component/DataComponentPatch.java
++++ b/net/minecraft/core/component/DataComponentPatch.java
+@@ -247,6 +247,9 @@ public final class DataComponentPatch {
+             }
+ 
+             final DataComponentType<?> keyType = componentType(keyResult.get());
++            if (keyType == DataComponents.DEBUG_STICK_STATE) {
++                continue; // Scissors-ASP 70ecf94ad4, here also for what is read back from storage: the registry bounds it
++            }
+             final io.papermc.paper.util.CountingOps.Value complexity;
+             try {
+                 complexity = ops.convertTo(dev.btc.core.security.item.ItemComponentLimits.current().countingOps(keyType), entry.getSecond());
+@@ -292,6 +295,13 @@ public final class DataComponentPatch {
+                 sanitized.put(entry.getKey(), value);
+                 continue;
+             }
++            // Scissors-ASP 70ecf94ad4 - a debug stick legitimately accumulates one selected property per block type. Its codec restricts both
++            // keys and values to registered blocks and their real properties, so the registry already bounds it; the generic budget
++            // would erase vanilla-generated state when creative inventory synchronization sends a sufficiently used stick back.
++            if (entry.getKey() == DataComponents.DEBUG_STICK_STATE) {
++                sanitized.put(entry.getKey(), value);
++                continue;
++            }
+             final io.papermc.paper.util.CountingOps.Value complexity;
+             try {
+                 complexity = encodeComplexity(contextOps, entry.getKey(), value);
+@@ -359,7 +369,7 @@ public final class DataComponentPatch {
+ 
+     private static int maxUntrustedNetworkBytes(final DataComponentType<?> type) {
+         Identifier id = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type);
+-        if (id != null && (id.getPath().equals("written_book_content") || id.getPath().equals("writable_book_content"))) {
++        if (type == DataComponents.DEBUG_STICK_STATE || id != null && (id.getPath().equals("written_book_content") || id.getPath().equals("writable_book_content"))) {
+             return dev.btc.core.security.item.ItemComponentLimits.current().untrustedMaxBookBytes();
+         }
+         return (dev.btc.core.security.item.ItemComponentLimits.isCarrier(type) ? dev.btc.core.security.item.ItemComponentLimits.current().untrustedMaxCarrierBytes() : dev.btc.core.security.item.ItemComponentLimits.current().untrustedMaxBytes());
