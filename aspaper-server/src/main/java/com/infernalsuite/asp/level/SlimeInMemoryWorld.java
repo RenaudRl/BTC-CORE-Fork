@@ -68,6 +68,12 @@ public class SlimeInMemoryWorld implements SlimeWorld, SlimeWorldInstance {
 
     // BTC-CORE: behind one monitor, and only ever handed out as a copy (see ChunkStore).
     private final ChunkStore<SlimeChunk> chunkStorage = new ChunkStore<>();
+    /**
+     * BTC-CORE (6.7): positions of the chunks whose stored data could not be read when they loaded. An empty chunk
+     * stands in for each (ChunkDataLoadTask); it is never stored back over the data it stands in for. Marked by the
+     * chunk load, read by the unload, on different threads.
+     */
+    private final java.util.Set<Long> unreadableChunks = ConcurrentHashMap.newKeySet();
     private boolean readOnly;
 
     public SlimeInMemoryWorld(SlimeBootstrap bootstrap, SlimeLevelInstance instance) {
@@ -120,6 +126,14 @@ public class SlimeInMemoryWorld implements SlimeWorld, SlimeWorldInstance {
     // Authored by: Kenox <muranelp@gmail.com>
     // Don't use the NMS live chunk in the chunk map
     public void unload(LevelChunk providedChunk, ChunkEntitySlices slices, PoiChunk poiChunk) {
+        // BTC-CORE (6.7): the empty chunk that stood in for unreadable data is never stored: replacing, or with the
+        // aggressive pruning removing, the stored chunk would lose its blocks and mobs for good.
+        if (this.unreadableChunks.remove(Util.chunkPosition(providedChunk.locX, providedChunk.locZ))) {
+            LOGGER.error("Chunk {},{} of world {} is unloaded without being stored: its data could not be read when it loaded, "
+                    + "and the empty chunk that stood in for it would have overwritten it. The stored data is kept as it was; "
+                    + "what was done in that chunk meanwhile is discarded.", providedChunk.locX, providedChunk.locZ, getName());
+            return;
+        }
         // BTC-CORE (6.2): never thrown to the chunk system. Thrown, the failure aborted the unload of every chunk after
         // this one in the batch (their entities then read as none), and left this one in storage as a view of a chunk
         // that no longer holds its entities.
@@ -219,6 +233,14 @@ public class SlimeInMemoryWorld implements SlimeWorld, SlimeWorldInstance {
                 blockTicks,
                 fluidTicks
         ));
+    }
+
+    /**
+     * BTC-CORE (6.7): the stored data of chunk {@code x, z} could not be read, an empty chunk is served in its place:
+     * that chunk is not stored at its unload. Any thread.
+     */
+    public void markUnreadable(int x, int z) {
+        this.unreadableChunks.add(Util.chunkPosition(x, z));
     }
 
     @Override

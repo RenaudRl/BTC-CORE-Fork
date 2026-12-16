@@ -335,6 +335,50 @@ class IslandEntitiesRoundTripTest {
         assertSurvived(scene, island.load(island.level));
     }
 
+    // ------------------------------------------------------------------ 6.7: the data of a chunk cannot be read when it loads
+
+    /**
+     * A stored chunk that cannot be read (a truncated section) is served as an empty chunk, so the world goes on. At its
+     * unload, that empty chunk used to replace the stored one - or, with the default aggressive pruning, to remove it:
+     * the blocks and mobs of the island chunk were gone for good.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"aggressive", "never"})
+    void a_chunk_whose_data_cannot_be_read_is_never_overwritten_by_the_empty_chunk_served_in_its_place(String pruning) throws Exception {
+        SlimePropertyMap properties = new SlimePropertyMap();
+        properties.setValue(SlimeProperties.CHUNK_PRUNING, pruning);
+        com.infernalsuite.asp.api.world.SlimeChunk stored = SlimeFixtures.chunk(CHUNK_X, CHUNK_Z)
+            .sections(SlimeFixtures.section(truncatedBlockStates(), SlimeFixtures.biomes(SlimeFixtures.PLAINS), null, null))
+            .entities(SlimeFixtures.entity("minecraft:pig", 10.0))
+            .build();
+        Island island = new Island("island", SlimeFixtures.world(properties, stored));
+        // The height of an overworld and what the chunk converter reads to decode blocks: the failure must be the
+        // truncated section, not a missing piece of the level.
+        when(island.level.getMinY()).thenReturn(-64);
+        when(island.level.getHeight()).thenReturn(384);
+        when(island.level.getMinSectionY()).thenReturn(-4);
+        when(island.level.getMaxSectionY()).thenReturn(19);
+        when(island.level.getSectionsCount()).thenReturn(24);
+        when(island.level.palettedContainerFactory()).thenReturn(net.minecraft.world.level.chunk.PalettedContainerFactory.create(registries));
+        setField(net.minecraft.world.level.Level.class, island.level, "chunkPacketBlockController",
+            io.papermc.paper.antixray.ChunkPacketBlockController.NO_OPERATION_INSTANCE);
+
+        LevelChunk served;
+        try (MockedStatic<net.minecraft.server.MinecraftServer> server = serverWithRegistries()) { // the chunk converter builds its codecs from them
+            served = island.loadChunkData();
+        }
+        assertTrue(served.getSections().length == 0 || served.getSections()[0].hasOnlyAir(), "an empty chunk stands in for the unreadable one");
+        island.world.unload(served, new ChunkEntitySlices(island.level, CHUNK_X, CHUNK_Z, FullChunkStatus.FULL, null, -4, 19), null);
+
+        assertSame(stored, island.world.getChunk(CHUNK_X, CHUNK_Z), "the stored chunk, its blocks and its mobs, is kept as it was");
+    }
+
+    /** Two block states and a packed array three longs long, where 4096 indices need 256: what a truncated file gives. */
+    private static net.kyori.adventure.nbt.CompoundBinaryTag truncatedBlockStates() {
+        net.kyori.adventure.nbt.CompoundBinaryTag complete = SlimeFixtures.blockStates(SlimeFixtures.STONE, "minecraft:dirt");
+        return complete.putLongArray("data", new long[] {1L, 2L, 3L});
+    }
+
     private static CompoundTag blockEntityTag(String id, BlockPos pos) {
         CompoundTag tag = new CompoundTag();
         tag.putString("id", id);
@@ -518,6 +562,24 @@ class IslandEntitiesRoundTripTest {
         /** The chunk becomes the live one of the world, as at the load callback of a SlimeChunkLevel. */
         void promote() {
             world.promoteInChunkStorage(chunk);
+        }
+
+        /** The chunk data as the Slime chunk loader serves it to the chunk system: ChunkDataLoadTask, run as its scheduler runs it. */
+        LevelChunk loadChunkData() {
+            ChunkTaskScheduler scheduler = mock(ChunkTaskScheduler.class);
+            Runnable[] task = new Runnable[1];
+            when(scheduler.createChunkTask(org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(), any(Runnable.class),
+                any(ca.spottedleaf.concurrentutil.util.Priority.class))).thenAnswer(call -> {
+                    task[0] = call.getArgument(2);
+                    return mock(ca.spottedleaf.concurrentutil.executor.PrioritisedExecutor.PrioritisedTask.class);
+                });
+            List<ca.spottedleaf.moonrise.patches.chunk_system.scheduling.task.GenericDataLoadTask.TaskResult<net.minecraft.world.level.chunk.ChunkAccess, Throwable>> results = new ArrayList<>();
+            new com.infernalsuite.asp.level.moonrise.ChunkDataLoadTask(null, scheduler, level, CHUNK_X, CHUNK_Z,
+                ca.spottedleaf.concurrentutil.util.Priority.NORMAL, results::add);
+            task[0].run();
+            assertEquals(1, results.size(), "the load reports back once");
+            assertNotNull(results.get(0).left(), "a chunk is served: " + results.get(0).right());
+            return ((net.minecraft.world.level.chunk.ImposterProtoChunk) results.get(0).left()).getWrapped();
         }
 
         @SuppressWarnings("unchecked")

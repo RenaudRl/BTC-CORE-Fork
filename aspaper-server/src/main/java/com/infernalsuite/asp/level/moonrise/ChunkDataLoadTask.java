@@ -67,7 +67,12 @@ public final class ChunkDataLoadTask implements CommonLoadTask {
             LevelChunk chunk = this.world.slimeInstance.createChunk(chunkX, chunkZ, data);
             return new ImposterProtoChunk(chunk, false);
         } catch (final Exception e) {
-            LOGGER.error("Failed to parse main tasks for task {}, chunk data will be lost", this, e);
+            // BTC-CORE (6.7): the empty chunk keeps the world going, but must never be stored over the data it stands
+            // in for (it used to be, at its unload: blocks and mobs of the chunk lost for good).
+            this.world.slimeInstance.markUnreadable(this.chunkX, this.chunkZ);
+            LOGGER.error("Chunk {},{} of world {} could not be read: an empty chunk stands in for it and will not be stored, "
+                    + "the stored data is kept. Repair or restore the world file to get the chunk back.",
+                    this.chunkX, this.chunkZ, this.world.slimeInstance.getName(), e);
             return this.getEmptyChunk();
         }
     }
