@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 12:11:23 +0100
+Subject: [PATCH] BTC-CORE hooks: a container left open across a change of
+ vehicle is closed (2.3.7)
+
+Entity#startRiding (after addPassenger) and Entity#removePassenger (after boardingCooldown)
+call VehicleContainerGuard.rideChanged, which closes the open container of a player
+(reason CANT_USE).
+
+Ported from xymb MultiPaper patch 0274 "Fix Ikea dupe" dc21c97cb1f17fb66d9f83eb192322c8dec3df89 (Xymb, GPL-3.0), extended to mounting
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 38f5286dc728d47a3bf9cf48e752d96ec41e260e..b2f03fea756e9c531590dd83721d385c167b83fb 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -3472,6 +3472,9 @@ public abstract class Entity
+             this.setPose(Pose.STANDING);
+             this.vehicle = entityToRide;
+             this.vehicle.addPassenger(this);
++            // BTC-CORE start - a container left open across a change of vehicle is closed (Ikea dupe)
++            dev.btc.core.world.VehicleContainerGuard.rideChanged(this);
++            // BTC-CORE end - a container left open across a change of vehicle is closed (Ikea dupe)
+             if (sendEventAndTriggers) {
+                 this.level().gameEvent(this, GameEvent.ENTITY_MOUNT, this.vehicle.position);
+                 entityToRide.getIndirectPassengersStream()
+@@ -3592,6 +3595,9 @@ public abstract class Entity
+         }
+ 
+         passenger.boardingCooldown = 60;
++        // BTC-CORE start - a container left open across a change of vehicle is closed (Ikea dupe)
++        dev.btc.core.world.VehicleContainerGuard.rideChanged(passenger);
++        // BTC-CORE end - a container left open across a change of vehicle is closed (Ikea dupe)
+         return true; // CraftBukkit
+     }
+ 
