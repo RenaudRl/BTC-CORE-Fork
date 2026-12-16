@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 12:00:49 +0100
+Subject: [PATCH] fix: the join teleport is measured from the join position,
+ not from 0,0,0 (2.3.1)
+
+A client that acknowledged the join teleport before the first tick of its connection was
+checked for speed from firstGood 0,0,0: "moved too quickly!" at the join position and a
+rubber band (Paper #14584). The position is now reset before flushing the join packets, and
+handleAcceptTeleportPacket resets it like handleMovePlayer does while tickCount is 0.
+
+Ported from PaperMC/Paper #14605 e988aeb488c8c1ed7fb721d2ed273948a8862001 (xxApfelsaft, GPL-3.0)
+
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 9f12e4839705a46cc8ea3654b02dbb7fb77aa81d..7bc8011c9e508b7e8f3168af685eec6a3b145b06 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -822,6 +822,11 @@ public class ServerGamePacketListenerImpl
+             // BTC-CORE start - Sentinel integrity seam
+             dev.btc.core.integrity.SentinelHooks.teleportAcknowledged(this.player.getUUID());
+             // BTC-CORE end - Sentinel integrity seam
++            // Paper-PR-14605 start - match handleMovePlayer initial tick guard
++            if (this.tickCount == 0) {
++                this.resetPosition();
++            }
++            // Paper-PR-14605 end - match handleMovePlayer initial tick guard
+             this.handlePlayerPositionChange(packet.x(), packet.y(), packet.z(), packet.yRot(), packet.xRot(), false, false);
+         }
+     }
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index 67fa5102ae5f779898112054a9717e76de7678ba..8a788a601a5da22345914a8da0958bb2c3655393 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -309,6 +309,7 @@ public abstract class PlayerList {
+         // Paper - move loading pearls / parent vehicle up
+         player.initInventoryMenu();
+         this.server.notificationManager().playerJoined(player);
++        playerConnection.resetPosition(); // Paper-PR-14605 - ensure initial position is set before client can acknowledge join teleport
+         playerConnection.resumeFlushing();
+         // Paper start - Configurable player collision; Add to collideRule team if needed
+         final net.minecraft.world.scores.Scoreboard scoreboard = this.getServer().getLevel(Level.OVERWORLD).getScoreboard();
