@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 04:20:17 +0100
+Subject: [PATCH] BTC-CORE hooks: a denied block with an allowed item still
+ uses the item
+
+Ported from Szybks/AdvancedSlimePaper-Fixes 7c590058a3f95f573eebb787ce66dc78c2e2ef0d (Tadeusz Stagraczynski, GPL-3.0-only), after PaperMC/Paper#13782 (officialasishkumar, still open on 16/12/2026), fix for PaperMC/Paper#13707: PlayerInteractEvent with useInteractedBlock DENY and useItemInHand ALLOW skipped the block but returned before ItemStack#useOn, so nothing was placed. A spectator with a denied block still gets PASS. Bug fix, no key.
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 5d9c228c18bbbc03f0bb1b4bfd3409d21319fae0..16cbc9eb1788c997dd7246e48475c031308c5586 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -642,7 +642,8 @@ public class ServerPlayerGameMode {
+         this.interactHand = hand;
+         this.interactItemStack = itemStack.copy();
+ 
+-        if (event.useInteractedBlock() == org.bukkit.event.Event.Result.DENY) {
++        final boolean deniedBlockInteraction = event.useInteractedBlock() == org.bukkit.event.Event.Result.DENY; // Paper - Allow item use when denying block interaction
++        if (deniedBlockInteraction) { // Paper - Allow item use when denying block interaction
+             // Block acks will take care of most of it, just handle some special cases here
+             if (state.getBlock() instanceof net.minecraft.world.level.block.CakeBlock) {
+                 player.getBukkitEntity().sendHealthUpdate(); // SPIGOT-1341 - reset health for cake
+@@ -657,8 +658,11 @@ public class ServerPlayerGameMode {
+             }
+             // Paper end - Fix inventory desync
+             this.player.resyncUsingItem(this.player); // Paper - Properly cancel usable items
+-            return (event.useItemInHand() != org.bukkit.event.Event.Result.ALLOW) ? InteractionResult.SUCCESS : InteractionResult.PASS;
+-        } else if (this.gameModeForPlayer == GameType.SPECTATOR) {
++            if (event.useItemInHand() != org.bukkit.event.Event.Result.ALLOW) return InteractionResult.SUCCESS; // Paper - Allow item use when denying block interaction
++        }
++
++        if (this.gameModeForPlayer == GameType.SPECTATOR) {
++            if (deniedBlockInteraction) return InteractionResult.PASS; // Paper - Allow item use when denying block interaction
+             MenuProvider menuProvider = state.getMenuProvider(level, pos);
+             if (menuProvider != null && player.openMenu(menuProvider).isPresent()) { // Paper - Fix InventoryOpenEvent cancellation
+                 return InteractionResult.CONSUME;
+@@ -685,7 +689,7 @@ public class ServerPlayerGameMode {
+             boolean haveSomethingInOurHands = !player.getMainHandItem().isEmpty() || !player.getOffhandItem().isEmpty();
+             boolean suppressUsingBlock = player.isSecondaryUseActive() && haveSomethingInOurHands;
+             ItemStack usedItemStack = itemStack.copy();
+-            if (!suppressUsingBlock) {
++            if (!deniedBlockInteraction && !suppressUsingBlock) { // Paper - Allow item use when denying block interaction
+                 InteractionResult itemUse = state.useItemOn(player.getItemInHand(hand), level, player, hand, hitResult);
+                 if (itemUse.consumesAction()) {
+                     CriteriaTriggers.ITEM_USED_ON_BLOCK.trigger(player, pos, usedItemStack);
