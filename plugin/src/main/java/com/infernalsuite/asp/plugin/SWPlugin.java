@@ -371,6 +371,7 @@ public class SWPlugin extends JavaPlugin {
                         throw new IllegalArgumentException("invalid data source " + worldData.getDataSource());
                     }
 
+                    com.infernalsuite.asp.plugin.config.WorldDifficultyAdvice.warnOnce(worldName, worldData, getSLF4JLogger()::warn);
                     SlimePropertyMap propertyMap = worldData.toPropertyMap();
                     SlimeWorld world = ASP.readWorld(loader, worldName, worldData.isReadOnly(), propertyMap);
 

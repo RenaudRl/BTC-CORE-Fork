@@ -327,6 +327,9 @@ public final class BridgeMessageHandler implements PluginMessageListener {
       return null;
     }
     final SlimeLoader loader = loaderManager.getLoader(worldData.getDataSource());
+    if (loader != null) {
+      com.infernalsuite.asp.plugin.config.WorldDifficultyAdvice.warnOnce(worldName, worldData, logger::warning);
+    }
     return loader == null ? null
         : new WorldPlan(loader, worldData.isReadOnly(), worldData.toPropertyMap());
   }

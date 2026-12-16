@@ -71,6 +71,7 @@ public class LoadWorldCmd extends SlimeCommand {
                     throw new IllegalArgumentException("invalid data source " + worldData.worldData().getDataSource());
                 }
 
+                com.infernalsuite.asp.plugin.config.WorldDifficultyAdvice.warnOnce(worldData.name(), worldData.worldData(), LOGGER::warn);
                 SlimeWorld slimeWorld = asp.readWorld(loader, worldData.name(), worldData.worldData().isReadOnly(), worldData.worldData().toPropertyMap());
                 ExecutorUtil.runSyncAndWait(plugin, () -> {
                     try {

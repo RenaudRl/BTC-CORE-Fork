@@ -25,6 +25,8 @@ dependencies {
     testImplementation(project(":api"))
     // The API reads Guava (Preconditions), which Paper provides on a server; same version as aspaper-api.
     testRuntimeOnly("com.google.guava:guava:33.6.0-jre")
+    // WorldData#toPropertyMap checks the difficulty and the environment against the Bukkit enums.
+    testRuntimeOnly(paperApi())
     // NMS ServerLevel/ServerPlayer signatures reference DataFixerUpper (com.mojang.datafixers.util.Pair) ;
     // requis sur le classpath de compilation du plugin car compileOnly(project(":aspaper-server")) n'est pas transitif.
     compileOnly("com.mojang:datafixerupper:10.0.21")

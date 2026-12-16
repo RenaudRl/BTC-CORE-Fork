@@ -19,14 +19,18 @@ public class WorldData {
     private String spawn = "0.5, 255, 0.5";
 
     /**
-     * What a game world gets when nobody states a difficulty. Not the API default of the property (peaceful, left as it is for the
-     * plugins that rely on it): peaceful removes every hostile mob at once, so a world created or added without a difficulty used to
-     * lose its monsters with nothing saying why. An administrator who wants peaceful states it, in worlds.yml or in the world file.
+     * What a world newly IMPORTED from an Anvil save is given: the Anvil reader states no difficulty, and the API default (peaceful)
+     * removes every hostile mob at once. Only new imports; an entry of worlds.yml without difficulty is left on its old behaviour.
      */
-    public static final String DEFAULT_DIFFICULTY = "normal";
+    public static final String IMPORT_DIFFICULTY = "normal";
 
+    /**
+     * Null when worlds.yml has no {@code difficulty} for this world: the world then runs on the API default (peaceful, as it always
+     * did) and {@link WorldDifficultyAdvice} tells the administrator, once. A behaviour change here would put monsters into the
+     * building worlds of a server that never stated a difficulty, so the default stays and only the silence is removed.
+     */
     @Setting("difficulty")
-    private String difficulty = DEFAULT_DIFFICULTY;
+    private String difficulty = null;
 
     @Setting("allowMonsters")
     private boolean allowMonsters = true;
@@ -62,28 +66,38 @@ public class WorldData {
     private int seaLevel = SEA_LEVEL.getDefaultValue();
 
     /**
-     * Makes the difficulty of a world read from a file explicit, and returns it in lower case. A difficulty the file states is kept
-     * (peaceful included). A file that states none is given {@link #DEFAULT_DIFFICULTY} on {@code properties} itself, before the world
-     * is loaded: otherwise the world runs on the peaceful default of the API while worlds.yml would say something else, and the one
-     * written in worlds.yml overrides the one of the file at the next start.
+     * Makes the difficulty of a world that is about to be saved explicit, and returns it in lower case. A difficulty the world states
+     * is kept (peaceful included); one that states none is given {@link #IMPORT_DIFFICULTY}.
      */
     public static String explicitDifficultyOf(SlimePropertyMap properties) {
         if (!properties.getProperties().containsKey(DIFFICULTY.getKey())) {
-            properties.setValue(DIFFICULTY, DEFAULT_DIFFICULTY);
+            properties.setValue(DIFFICULTY, IMPORT_DIFFICULTY);
         }
         return properties.getValue(DIFFICULTY).toLowerCase(java.util.Locale.ROOT);
     }
 
-    /** Takes the difficulty of a world file into this entry, see {@link #explicitDifficultyOf}. */
+    /**
+     * Takes the difficulty a world FILE states into this worlds.yml entry. The one of worlds.yml overrides the one of the file at every
+     * start, so an entry that kept the default would erase it ({@code /swm add} used to write peaceful over the real difficulty). A file
+     * that states none leaves the entry without difficulty: the world is on the API default either way, and the administrator is told.
+     */
     public void adoptDifficultyOf(SlimePropertyMap properties) {
-        this.difficulty = explicitDifficultyOf(properties);
+        if (properties.getProperties().containsKey(DIFFICULTY.getKey())) {
+            this.difficulty = properties.getValue(DIFFICULTY).toLowerCase(java.util.Locale.ROOT);
+        }
+    }
+
+    /** True when worlds.yml states the difficulty of this world. */
+    public boolean hasExplicitDifficulty() {
+        return this.difficulty != null;
     }
 
     public SlimePropertyMap toPropertyMap() {
+        final String difficulty = getDifficulty();
         try {
-            Enum.valueOf(Difficulty.class, this.difficulty.toUpperCase());
+            Enum.valueOf(Difficulty.class, difficulty.toUpperCase());
         } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("unknown difficulty '" + this.difficulty + "'");
+            throw new IllegalArgumentException("unknown difficulty '" + difficulty + "'");
         }
 
         String[] spawnLocationSplit = spawn.split(", ");
@@ -162,8 +176,9 @@ public class WorldData {
         this.spawn = spawn;
     }
 
+    /** The difficulty the world runs on: the one of worlds.yml, else the API default (peaceful). */
     public String getDifficulty() {
-        return difficulty;
+        return difficulty != null ? difficulty : SlimeProperties.DIFFICULTY.getDefaultValue();
     }
 
     public void setDifficulty(String difficulty) {
