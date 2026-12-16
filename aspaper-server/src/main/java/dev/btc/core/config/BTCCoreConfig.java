@@ -426,6 +426,11 @@ public final class BTCCoreConfig {
     public static int itemComponentsMaxStringCharsPerCarrier = 4_194_304;
     public static int itemComponentsUntrustedMaxCarrierBytes = 1_048_576;
 
+    // Instant potions (Scissors-ASP 8394233615): the highest amplifier an instant health or damage effect of an item keeps.
+    // 4 is above what the content of BTC uses; 255 is the end of the scale of the game: no cap.
+    public static final int INSTANT_POTION_AMPLIFIER_NO_CAP = 255;
+    public static int instantPotionMaxAmplifier = 4;
+
     // Command nesting (Scissors-ASP patch 0001): off, so that the SNBT parser keeps the 512 levels of Paper.
     public static boolean commandNestingLimited = false;
     public static int commandNestingMaxDepth = 64;
@@ -1183,6 +1188,8 @@ public final class BTCCoreConfig {
                 itemComponentsMaxStringChars, itemComponentsUntrustedMaxBytes, itemComponentsUntrustedMaxBookBytes,
                 itemComponentsMaxNodesPerCarrier, itemComponentsMaxStringCharsPerCarrier, itemComponentsUntrustedMaxCarrierBytes)
             : dev.btc.core.security.item.ItemComponentLimits.UNBOUNDED);
+
+        instantPotionMaxAmplifier = Math.max(0, Math.min(getInt("security.instant-potions.max-amplifier", 4), INSTANT_POTION_AMPLIFIER_NO_CAP));
 
         commandNestingLimited = getBoolean("security.command-nesting.enabled", false);
         commandNestingMaxDepth = Math.min(positive(getInt("security.command-nesting.max-depth", 64), 64), dev.btc.core.security.exploit.CommandNesting.PAPER_MAX_DEPTH);

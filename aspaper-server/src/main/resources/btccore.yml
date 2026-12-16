@@ -613,6 +613,15 @@ security:
     max-string-chars-per-carrier: 4194304
     untrusted-max-carrier-bytes: 1048576
 
+  # Instant health and instant damage effects that an item carries as custom effects (a splash potion, a tipped arrow,
+  # an area effect cloud made from a potion), wherever the item is read from storage or sent from the creative inventory.
+  # An amplifier above the value below is brought back to it. The arithmetic that turns an amplifier into hit points
+  # never overflows, whatever this key says (an amplifier of 125 used to heal a negative amount and kill a player in
+  # creative mode). The highest amplifier of an effect in the content of BTC is 4 (level 5). Vanilla potions stop at 1.
+  # Scissors-ASP 8394233615 (GPL-3.0).
+  instant-potions:
+    max-amplifier: 4           # 0 to 255. 255 = no cap. 1 = the strongest potion of the game, as in Scissors.
+
   # How deep a command may nest brackets and braces (SNBT in item components, /data, /give, selectors with nbt=).
   # Paper's parser stops at 512 levels, which is deep enough to cost a server a long tick and to exhaust a stack on
   # a completion request; a nested command that is not hostile has a handful of levels (the deepest command found in

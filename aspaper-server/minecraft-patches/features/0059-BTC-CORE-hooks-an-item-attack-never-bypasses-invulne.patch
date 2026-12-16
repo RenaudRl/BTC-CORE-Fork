@@ -1,0 +1,290 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 09:58:15 +0100
+Subject: [PATCH] BTC-CORE hooks: an item attack never bypasses
+ invulnerability, instant effects do not overflow and are capped (7.5)
+
+Ported from ScissorsMC/Scissors-ASP bef020abcd and 8394233615 (Telesphoreo, GPL-3.0), patches 0011 and 0012, reduced to what our base needs. ItemStack.sanitizeUnsafeData (storage decode, creative handler, entries of boxes and bundles) removes a damage type of the tag bypasses_invulnerability and restores the default type of the item (a spear), and ItemStack.getDamageSource refuses it at the sink; the same method caps the custom instant health and damage effects of potion contents at security.instant-potions.max-amplifier (MobEffectInstance.sanitizeForPotion, PotionContents.sanitizeUnsafeEffects, also at getAllEffects, forEachEffect, AreaEffectCloud and Arrow). HealOrHarmMobEffect computes base << amplifier saturating instead of wrapping, with no key. The creative handler resends the slot when the sanitation changed the item.
+
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 7e4935cdf4b06c9029735c575fcf495358c6776f..9f12e4839705a46cc8ea3654b02dbb7fb77aa81d 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -3715,7 +3715,7 @@ public class ServerGamePacketListenerImpl
+             // BTCCore start - Scissors-ASP 3090705722: force the client to match the server after a component of its item was stripped
+             // The client applied its own item when it loaded a saved toolbar; broadcastChanges() does not resend the slot because
+             // setRemoteSlot() already marked it as synced, so the server's real content of the slot is pushed explicitly.
+-            if (validSlot && packet.itemStack().wereComponentsSanitizedDuringDecode()) {
++            if (validSlot && (packet.itemStack().wereComponentsSanitizedDuringDecode() || sanitizedItem != packet.itemStack())) { // BTCCore - also when the sanitation of the item (a damage type, an amplifier, a count) changed it
+                 this.player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
+                     this.player.inventoryMenu.containerId,
+                     this.player.inventoryMenu.incrementStateId(),
+diff --git a/net/minecraft/world/effect/HealOrHarmMobEffect.java b/net/minecraft/world/effect/HealOrHarmMobEffect.java
+index 9afd06d4244672f2b9f830e163b0ce19387557f1..c6f44589a4065f14aff9950fa112d3e4f1fb61d7 100644
+--- a/net/minecraft/world/effect/HealOrHarmMobEffect.java
++++ b/net/minecraft/world/effect/HealOrHarmMobEffect.java
+@@ -1,6 +1,7 @@
+ package net.minecraft.world.effect;
+ 
+ import net.minecraft.server.level.ServerLevel;
++import net.minecraft.util.Mth;
+ import net.minecraft.world.entity.Entity;
+ import net.minecraft.world.entity.LivingEntity;
+ import org.jspecify.annotations.Nullable;
+@@ -16,9 +17,9 @@ class HealOrHarmMobEffect extends InstantaneousMobEffect {
+     @Override
+     public boolean applyEffectTick(final ServerLevel level, final LivingEntity mob, final int amplification) {
+         if (this.isHarm == mob.isInvertedHealAndHarm()) {
+-            mob.heal(Math.max(4 << amplification, 0), org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.MAGIC); // CraftBukkit
++            mob.heal(calculateEffectAmount(4, amplification, 1.0), org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.MAGIC); // CraftBukkit // BTCCore - Scissors-ASP 8394233615: no shift overflow
+         } else {
+-            mob.hurtServer(level, mob.damageSources().magic(), 6 << amplification);
++            mob.hurtServer(level, mob.damageSources().magic(), calculateEffectAmount(6, amplification, 1.0)); // BTCCore - Scissors-ASP 8394233615: no shift overflow
+         }
+ 
+         return true;
+@@ -35,10 +36,10 @@ class HealOrHarmMobEffect extends InstantaneousMobEffect {
+     ) {
+         if (!new io.papermc.paper.event.entity.EntityEffectTickEvent(mob.getBukkitEntity(), org.bukkit.craftbukkit.potion.CraftPotionEffectType.minecraftToBukkit(this), amplification).callEvent()) { return; } // Paper - Add EntityEffectTickEvent
+         if (this.isHarm == mob.isInvertedHealAndHarm()) {
+-            int amount = (int)(scale * (4 << amplification) + 0.5);
++            int amount = calculateEffectAmount(4, amplification, scale); // BTCCore - Scissors-ASP 8394233615: no shift overflow
+             mob.heal(amount, org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.MAGIC); // CraftBukkit
+         } else {
+-            int amount = (int)(scale * (6 << amplification) + 0.5);
++            int amount = calculateEffectAmount(6, amplification, scale); // BTCCore - Scissors-ASP 8394233615: no shift overflow
+             if (source == null) {
+                 mob.hurtServer(serverLevel, mob.damageSources().magic(), amount);
+             } else {
+@@ -46,4 +47,23 @@ class HealOrHarmMobEffect extends InstantaneousMobEffect {
+             }
+         }
+     }
++
++    // BTCCore start - Scissors-ASP 8394233615: base << amplification, rounded as before, saturating instead of wrapping
++    // A shift distance is reduced to five bits: 4 << 125 is 4 << 29, which is negative, and a negative healing took
++    // the hit points of a player away (creative mode included). Same amounts as before for the levels of the game.
++    static int calculateEffectAmount(final int baseAmount, final int amplification, final double scale) {
++        if (!(scale > 0.0)) {
++            return 0;
++        }
++
++        double amount = scale * Math.scalb(
++            (double)baseAmount,
++            Mth.clamp(amplification, MobEffectInstance.MIN_AMPLIFIER, MobEffectInstance.MAX_AMPLIFIER)
++        );
++        if (amount >= Integer.MAX_VALUE) {
++            return Integer.MAX_VALUE;
++        }
++        return Math.max((int)(amount + 0.5), 0);
++    }
++    // BTCCore end
+ }
+diff --git a/net/minecraft/world/effect/MobEffectInstance.java b/net/minecraft/world/effect/MobEffectInstance.java
+index 8ed9dc186580b438da202a978ac883daca732a6e..d582caf2acff9d04f12e014b474615dd60f655a5 100644
+--- a/net/minecraft/world/effect/MobEffectInstance.java
++++ b/net/minecraft/world/effect/MobEffectInstance.java
+@@ -91,6 +91,33 @@ public class MobEffectInstance implements Comparable<MobEffectInstance> {
+         this.setDetailsFrom(copy);
+     }
+ 
++    // BTCCore start - Scissors-ASP 8394233615: the amplifier of a custom instant health or damage effect is capped (security.instant-potions.max-amplifier)
++    /**
++     * The effect as a potion may carry it: an instant health or damage effect above the configured amplifier is brought
++     * back to it, with its duration and flags; any other effect, and the same instance when nothing is above.
++     */
++    public static MobEffectInstance sanitizeForPotion(final MobEffectInstance instance) {
++        final int maxAmplifier = dev.btc.core.config.BTCCoreConfig.instantPotionMaxAmplifier;
++        if (instance.amplifier <= maxAmplifier || !(instance.effect.value() instanceof HealOrHarmMobEffect)) {
++            return instance;
++        }
++
++        dev.btc.core.security.item.ItemSanitationLog.warn(
++            "Reduced the amplifier of the custom potion effect {} from {} to {} (security.instant-potions.max-amplifier)",
++            instance.effect.getRegisteredName(), instance.amplifier, maxAmplifier
++        );
++        return new MobEffectInstance(
++            instance.effect,
++            instance.duration,
++            maxAmplifier,
++            instance.ambient,
++            instance.visible,
++            instance.showIcon,
++            instance.hiddenEffect == null ? null : new MobEffectInstance(instance.hiddenEffect)
++        );
++    }
++    // BTCCore end
++
+     private MobEffectInstance(final Holder<MobEffect> effect, final MobEffectInstance.Details details) {
+         this(
+             effect,
+diff --git a/net/minecraft/world/entity/AreaEffectCloud.java b/net/minecraft/world/entity/AreaEffectCloud.java
+index c5a212e73c2efeb1f440778cb3f1fa6ee8165e63..3ec025de5932891a57d9d9d50ae53c280ccb1c5f 100644
+--- a/net/minecraft/world/entity/AreaEffectCloud.java
++++ b/net/minecraft/world/entity/AreaEffectCloud.java
+@@ -94,7 +94,7 @@ public class AreaEffectCloud extends Entity implements TraceableEntity {
+     }
+ 
+     public void setPotionContents(final PotionContents contents) {
+-        this.potionContents = contents;
++        this.potionContents = contents.sanitizeUnsafeEffects(); // BTCCore - Scissors-ASP 8394233615: the custom instant effects of a cloud are capped
+         this.updateParticle();
+     }
+ 
+diff --git a/net/minecraft/world/entity/projectile/arrow/Arrow.java b/net/minecraft/world/entity/projectile/arrow/Arrow.java
+index 504472285bd8c173de2b406365d04e31870f85b8..fedf93652b6db3ed6b530f4fb014f8ef8ea41b6f 100644
+--- a/net/minecraft/world/entity/projectile/arrow/Arrow.java
++++ b/net/minecraft/world/entity/projectile/arrow/Arrow.java
+@@ -47,7 +47,7 @@ public class Arrow extends AbstractArrow {
+     }
+ 
+     public void setPotionContents(final PotionContents potionContents) {
+-        this.getPickupItemStackOrigin().set(DataComponents.POTION_CONTENTS, potionContents);
++        this.getPickupItemStackOrigin().set(DataComponents.POTION_CONTENTS, potionContents.sanitizeUnsafeEffects()); // BTCCore - Scissors-ASP 8394233615: the custom instant effects of an arrow are capped
+         this.updateColor();
+     }
+ 
+diff --git a/net/minecraft/world/item/ItemStack.java b/net/minecraft/world/item/ItemStack.java
+index 071e27ccb48ea426b39dc9b7a81692ce025af517..18e21341229223447a840c21acc9541fc87e2565 100644
+--- a/net/minecraft/world/item/ItemStack.java
++++ b/net/minecraft/world/item/ItemStack.java
+@@ -366,9 +366,49 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+         return sanitized;
+     }
+ 
+-    /** What is cleaned in an item wherever it is read from storage or from a client: the counts of what it holds. */
++    /**
++     * What is cleaned in an item wherever it is read from storage or from a client: the counts of what it holds, a damage
++     * type that bypasses invulnerability (Scissors-ASP bef020abcd) and the custom instant effects of potions above the
++     * configured amplifier (Scissors-ASP 8394233615).
++     */
+     public static ItemStack sanitizeUnsafeData(final ItemStack itemStack) {
+-        return sanitizeNestedItems(itemStack);
++        ItemStack result = sanitizeNestedItems(itemStack);
++        if (result.isEmpty()) {
++            return result;
++        }
++
++        Holder<DamageType> damageType = result.get(DataComponents.DAMAGE_TYPE);
++        if (damageType != null && isUnsafeItemDamageType(damageType)) {
++            result = result == itemStack ? itemStack.copy() : result;
++            // The default type of the item (a spear deals the damage of a spear) is worth more than no type at all.
++            Holder<DamageType> defaultType = result.getItem().components().get(DataComponents.DAMAGE_TYPE);
++            Holder<DamageType> restored = defaultType != null && !isUnsafeItemDamageType(defaultType) ? defaultType : null;
++            if (restored == null) {
++                result.remove(DataComponents.DAMAGE_TYPE);
++            } else {
++                result.set(DataComponents.DAMAGE_TYPE, restored);
++            }
++            dev.btc.core.security.item.ItemSanitationLog.warn(
++                "Removed the damage type {} from {}: the damage types that bypass invulnerability cannot be used for item attacks{}",
++                damageType.getRegisteredName(), result.typeHolder().getRegisteredName(), restored == null ? "" : " (restored " + restored.getRegisteredName() + ")"
++            );
++        }
++
++        net.minecraft.world.item.alchemy.PotionContents potionContents = result.get(DataComponents.POTION_CONTENTS);
++        if (potionContents != null) {
++            net.minecraft.world.item.alchemy.PotionContents sanitizedContents = potionContents.sanitizeUnsafeEffects();
++            if (sanitizedContents != potionContents) {
++                result = result == itemStack ? itemStack.copy() : result;
++                result.set(DataComponents.POTION_CONTENTS, sanitizedContents);
++            }
++        }
++
++        return result;
++    }
++
++    // Whether an item attack may not use this type: it would pass the invulnerability of a player in creative mode.
++    private static boolean isUnsafeItemDamageType(final Holder<DamageType> damageType) {
++        return damageType.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY);
+     }
+ 
+     /**
+@@ -415,15 +455,20 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+         return item.get(DataComponents.BUNDLE_CONTENTS) != null || item.get(DataComponents.CHARGED_PROJECTILES) != null || item.get(DataComponents.CONTAINER) != null;
+     }
+ 
++    // BTCCore - Scissors-ASP bef020abcd, 8394233615: an entry with a damage type or potion contents is cleaned like a stack of its own
++    private static boolean carriesUnsafeData(final ItemStackTemplate item) {
++        return item.get(DataComponents.DAMAGE_TYPE) != null || item.get(DataComponents.POTION_CONTENTS) != null;
++    }
++
+     // The entry with its count at most the maximum of its item, and what it holds in turn; the same instance when nothing is above.
+     private static ItemStackTemplate clampNestedItem(final ItemStackTemplate item) {
+         int maxStackSize = item.getMaxStackSize();
+         ItemStackTemplate clamped = maxStackSize > 0 && item.count() > maxStackSize ? item.withCount(maxStackSize) : item;
+-        if (holdsItems(clamped)) {
++        if (holdsItems(clamped) || carriesUnsafeData(clamped)) {
+             // Not clamped.create(): it refuses (empty) an entry that holds an entry above its maximum, which is what is cleaned here.
+             ItemStack created = new ItemStack(clamped.item(), clamped.count(), clamped.components());
+             if (!created.isEmpty()) {
+-                ItemStack sanitized = sanitizeNestedItems(created);
++                ItemStack sanitized = sanitizeUnsafeData(created); // BTCCore - the entries of an entry, and its own damage type and potion contents
+                 if (sanitized != created) {
+                     return ItemStackTemplate.fromNonEmptyStack(sanitized);
+                 }
+@@ -1516,6 +1561,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+ 
+     public DamageSource getDamageSource(final LivingEntity attacker) {
+         return Optional.ofNullable(this.get(DataComponents.DAMAGE_TYPE))
++            .filter(type -> !isUnsafeItemDamageType(type)) // BTCCore - Scissors-ASP bef020abcd: an item attack never bypasses the invulnerability of a creative player
+             .map(type -> new DamageSource((Holder<DamageType>)type, attacker))
+             .or(() -> Optional.ofNullable(this.getItem().getItemDamageSource(attacker)))
+             .orElseGet(attacker::createDamageSource);
+diff --git a/net/minecraft/world/item/alchemy/PotionContents.java b/net/minecraft/world/item/alchemy/PotionContents.java
+index c8b2a548468458cccd0715dc583c20e4203ff1d2..860b9c1f999afccc6e5ac667d5879ab359ae9241 100644
+--- a/net/minecraft/world/item/alchemy/PotionContents.java
++++ b/net/minecraft/world/item/alchemy/PotionContents.java
+@@ -67,6 +67,25 @@ public record PotionContents(Optional<Holder<Potion>> potion, Optional<Integer>
+         PotionContents::new
+     );
+ 
++    // BTCCore start - Scissors-ASP 8394233615: the custom instant effects are capped wherever the contents are read, set or applied
++    public PotionContents sanitizeUnsafeEffects() {
++        List<MobEffectInstance> sanitizedEffects = null;
++        for (int i = 0; i < this.customEffects.size(); i++) {
++            MobEffectInstance effect = this.customEffects.get(i);
++            MobEffectInstance sanitized = MobEffectInstance.sanitizeForPotion(effect);
++            if (sanitized != effect && sanitizedEffects == null) {
++                sanitizedEffects = new java.util.ArrayList<>(this.customEffects.subList(0, i));
++            }
++            if (sanitizedEffects != null) {
++                sanitizedEffects.add(sanitized);
++            }
++        }
++        return sanitizedEffects == null
++            ? this
++            : new PotionContents(this.potion, this.customColor, List.copyOf(sanitizedEffects), this.customName);
++    }
++    // BTCCore end
++
+     public PotionContents(final Holder<Potion> potion) {
+         this(Optional.of(potion), Optional.empty(), List.of(), Optional.empty());
+     }
+@@ -90,6 +109,12 @@ public record PotionContents(Optional<Holder<Potion>> potion, Optional<Integer>
+     }
+ 
+     public Iterable<MobEffectInstance> getAllEffects() {
++        // BTCCore start - Scissors-ASP 8394233615: an effect above the cap is never handed to a consumer of the contents
++        PotionContents sanitized = this.sanitizeUnsafeEffects();
++        if (sanitized != this) {
++            return sanitized.getAllEffects();
++        }
++        // BTCCore end
+         if (this.potion.isEmpty()) {
+             return this.customEffects;
+         } else {
+@@ -100,6 +125,13 @@ public record PotionContents(Optional<Holder<Potion>> potion, Optional<Integer>
+     }
+ 
+     public void forEachEffect(final Consumer<MobEffectInstance> consumer, final float durationScale) {
++        // BTCCore start - Scissors-ASP 8394233615: contents built by a plugin never apply an effect above the cap
++        PotionContents sanitized = this.sanitizeUnsafeEffects();
++        if (sanitized != this) {
++            sanitized.forEachEffect(consumer, durationScale);
++            return;
++        }
++        // BTCCore end
+         if (this.potion.isPresent()) {
+             for (MobEffectInstance effect : this.potion.get().value().getEffects()) {
+                 consumer.accept(effect.withScaledDuration(durationScale));
