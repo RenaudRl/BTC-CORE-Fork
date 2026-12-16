@@ -1,0 +1,148 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 05:37:47 +0100
+Subject: [PATCH] BTC-CORE hooks: the client command tree is closed on the
+ client tree
+
+The dead-redirect flattening hung the children of the dead target (live nodes) under the alias without the canUse filter, and enumerateNodes then followed their redirects to the whole server tree: a structural twin lost by the identity keys, an alias without requirement of a filtered command, a namespaced target left out by send-namespaced: false, a root behind a dead target. The children of the dead target are now converted through fillUsableCommands (filtered by canUse, redirects to converted nodes or the client root), the node of the alias taking the dead target's place before the descent so that loops (`execute ... as`) close on it. Redirects also resolve through the original node of a client substitute. The retry on the server thread after a ConcurrentModificationException is its own method and takes a fresh snapshot of the live root.
+
+diff --git a/net/minecraft/commands/Commands.java b/net/minecraft/commands/Commands.java
+index 9e442a09f9df5a9046602d3400f967340966d581..150bf7d38f78cc65f22f9d7cabd018b95033bcb6 100644
+--- a/net/minecraft/commands/Commands.java
++++ b/net/minecraft/commands/Commands.java
+@@ -15,7 +15,6 @@ import com.mojang.brigadier.tree.ArgumentCommandNode;
+ import com.mojang.brigadier.tree.CommandNode;
+ import com.mojang.brigadier.tree.RootCommandNode;
+ import com.mojang.logging.LogUtils;
+-import java.util.HashMap;
+ import java.util.Map;
+ import java.util.Optional;
+ import java.util.Set;
+@@ -497,11 +496,18 @@ public class Commands {
+         // Register Vanilla commands into builtRoot as before
+         // Paper start - Perf: Async command map building
+         // Copy root node to avoid concurrent modification during building
+-        final RootCommandNode<CommandSourceStack> rootNode = new RootCommandNode<>();
+-        this.dispatcher.getRoot().getChildren().forEach(rootNode::addChild);
++        final RootCommandNode<CommandSourceStack> rootNode = snapshotOfTheRoot(this.dispatcher.getRoot()); // BTC-CORE - shared with the retry on the server thread
+         COMMAND_SENDING_POOL.execute(() -> this.sendAsync(player, rootNode));
+     }
+ 
++    // BTC-CORE start - PaperMC/Paper#14581: a copy of the children of a root under a root of its own
++    private static <S> RootCommandNode<S> snapshotOfTheRoot(final RootCommandNode<S> root) {
++        final RootCommandNode<S> snapshot = new RootCommandNode<>();
++        root.getChildren().forEach(snapshot::addChild);
++        return snapshot;
++    }
++    // BTC-CORE end
++
+     // Fixed pool, but with discard policy
+     public static final java.util.concurrent.ExecutorService COMMAND_SENDING_POOL = new java.util.concurrent.ThreadPoolExecutor(
+         2, 2, 0, java.util.concurrent.TimeUnit.MILLISECONDS,
+@@ -529,17 +535,38 @@ public class Commands {
+ 
+     private void sendAsync(final ServerPlayer player, final RootCommandNode<CommandSourceStack> dispatcherRoot, final boolean onServerThread) {
+         // Paper end - Perf: Async command map building
+-        final RootCommandNode<CommandSourceStack> root;
++        buildClientTree(
++            dispatcherRoot, player::createCommandSourceStack, onServerThread,
++            task -> net.minecraft.server.MinecraftServer.getServer().execute(task),
++            // The retry takes the tree as it is NOW: a command unregistered or a reload since the first snapshot must not come back
++            () -> snapshotOfTheRoot(net.minecraft.server.MinecraftServer.getServer().getCommands().getDispatcher().getRoot()),
++            root -> this.sendBuiltTree(player, root)
++        );
++    }
++
++    /**
++     * Builds the client tree from {@code snapshot}. A {@link java.util.ConcurrentModificationException} means the live tree was written to
++     * while this (async) thread read it: the build is handed over once to the server thread, the only writer, with a fresh snapshot.
++     */
++    static <S> void buildClientTree(
++        final RootCommandNode<S> snapshot, final java.util.function.Supplier<S> commandFilter, final boolean onServerThread,
++        final Consumer<Runnable> serverThread, final java.util.function.Supplier<RootCommandNode<S>> freshSnapshot,
++        final Consumer<RootCommandNode<S>> deliver
++    ) {
++        final RootCommandNode<S> root;
+         try {
+-            root = buildUsableTree(dispatcherRoot, player.createCommandSourceStack());
++            root = buildUsableTree(snapshot, commandFilter.get());
+         } catch (final java.util.ConcurrentModificationException e) {
+             if (onServerThread) {
+                 throw e; // the server thread is the only writer of the tree: this is not the race, do not loop
+             }
+-            // The tree was written to while this pool thread read it and the packet would be lost: build it again where nothing can write
+-            net.minecraft.server.MinecraftServer.getServer().execute(() -> this.sendAsync(player, dispatcherRoot, true));
++            serverThread.accept(() -> buildClientTree(freshSnapshot.get(), commandFilter, true, serverThread, freshSnapshot, deliver));
+             return;
+         }
++        deliver.accept(root);
++    }
++
++    private void sendBuiltTree(final ServerPlayer player, final RootCommandNode<CommandSourceStack> root) {
+         // BTC-CORE end
+ 
+         java.util.Collection<String> bukkit = new java.util.LinkedHashSet<>();
+@@ -574,6 +601,7 @@ public class Commands {
+         final RootCommandNode<S> clientRoot // BTC-CORE - target of the redirects to a root
+     ) {
+         for (CommandNode<S> child : source.getChildren()) {
++            final CommandNode<S> original = child; // BTC-CORE - what the redirects of other nodes point at
+             // Paper start - Brigadier API
+             if (child.clientNode != null) {
+                 child = child.clientNode;
+@@ -598,33 +626,35 @@ public class Commands {
+                 - Do this :)
+                  */
+                 // Is there an invalid command redirect?
+-                // BTC-CORE - a redirect to a root (`execute ... run`) is to the live root, never the copy this build started from: it leads to the client root, it is not a dead redirect
+-                if (builder.getRedirect() != null && !(builder.getRedirect() instanceof RootCommandNode) && converted.get(builder.getRedirect()) == null) {
+-                    // Create the argument builder with the same values as the specified node, but with a different literal and populated children
+-
+-                    final CommandNode<S> redirect = builder.getRedirect();
+-                    // Diff copied from LiteralCommand#createBuilder
+-                    final com.mojang.brigadier.builder.LiteralArgumentBuilder<S> redirectBuilder = com.mojang.brigadier.builder.LiteralArgumentBuilder.literal(child.getName());
+-                    redirectBuilder.requires(redirect.getRequirement());
+-                    // builder.forward(redirect.getRedirect(), redirect.getRedirectModifier(), redirect.isFork()); We don't want to migrate the forward, since it's invalid.
+-                    if (redirect.getCommand() != null) {
+-                        redirectBuilder.executes(redirect.getCommand());
+-                    }
+-                    // Diff copied from LiteralCommand#createBuilder
+-                    for (final CommandNode<S> redirectChild : redirect.getChildren()) {
+-                        redirectBuilder.then(redirectChild);
++                // BTC-CORE start - the dead redirect is flattened by construction: the children of the dead target are converted through this very
++                // method, so each one is filtered by canUse and keeps its own redirects (to the converted nodes or to the client root), and no node
++                // of the server tree is hung in the client tree. A redirect to a root (`execute ... run`) is to the live root, never the copy this
++                // build started from: it leads to the client root and is not a dead redirect.
++                final CommandNode<S> redirect = builder.getRedirect();
++                CommandNode<S> flattened = null; // the dead target whose children are converted under the node of this child
++                if (redirect != null) {
++                    if (!(redirect instanceof RootCommandNode) && converted.get(redirect) == null) {
++                        builder.forward(null, null, false); // not the dead redirect, nor its modifier or fork: they are invalid
++                        if (builder.getCommand() == null && redirect.getCommand() != null) {
++                            builder.executes(redirect.getCommand());
++                        }
++                        flattened = redirect;
++                    } else {
++                        builder.redirect(redirect instanceof RootCommandNode ? clientRoot : converted.get(redirect));
+                     }
+-
+-                    builder = redirectBuilder;
+                 }
+                 // Paper end
+-                if (builder.getRedirect() != null) {
+-                    builder.redirect(builder.getRedirect() instanceof RootCommandNode ? clientRoot : converted.get(builder.getRedirect())); // BTC-CORE - see above
+-                }
+ 
+                 CommandNode<S> node = builder.build();
+                 converted.put(child, node);
++                converted.put(original, node); // the redirects point at the node the plugin registered, not at the client substitute
+                 target.addChild(node);
++                if (flattened != null) {
++                    // From now on the dead target is this node: the redirects back to it (`execute ... as`) close on it, they do not recurse
++                    converted.putIfAbsent(flattened, node);
++                    fillUsableCommands(flattened.clientNode != null ? flattened.clientNode : flattened, node, commandFilter, converted, clientRoot);
++                }
++                // BTC-CORE end
+                 if (!child.getChildren().isEmpty()) {
+                     fillUsableCommands(child, node, commandFilter, converted, clientRoot); // BTC-CORE
+                 }
