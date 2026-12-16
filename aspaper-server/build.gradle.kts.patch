@@ -62,7 +62,7 @@
 +    // Sentinel violation journal (dev.btc.core.security.NativeAnticheatDB). PostgreSQL is the BTC
 +    // stack's persistence; the MySQL driver above is legacy Bukkit compatibility for third party
 +    // plugins and is unrelated to it.
-+    runtimeOnly("org.postgresql:postgresql:42.7.3")
++    runtimeOnly("org.postgresql:postgresql:42.7.15")
 +    // In-memory SQL engine for the sanction alias closure tests (dev.btc.core.integrity), test only.
 +    testImplementation("com.h2database:h2:2.5.250")
      runtimeOnly("com.lmax:disruptor:3.4.4")

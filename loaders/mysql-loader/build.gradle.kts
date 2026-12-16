@@ -10,10 +10,10 @@ dependencies {
     compileOnly(paperApi())
 
     // PostgreSQL driver for PostgresLoader
-    compileOnly("org.postgresql:postgresql:42.7.3")
+    compileOnly("org.postgresql:postgresql:42.7.15")
 
     testImplementation(project(":api"))
-    testRuntimeOnly("org.postgresql:postgresql:42.7.3")
+    testRuntimeOnly("org.postgresql:postgresql:42.7.15")
 }
 
 publishConfiguration {
