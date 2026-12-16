@@ -26,12 +26,6 @@ public final class VehicleContainerGuard {
      * @return true when a container was closed
      */
     public static boolean rideChanged(final Entity rider) {
-        if (rider instanceof ServerPlayer player
-            && player.containerMenu != player.inventoryMenu
-            && player.containerMenu.checkReachable) {
-            player.closeContainer(InventoryCloseEvent.Reason.CANT_USE);
-            return true;
-        }
-        return false;
+        return rider instanceof ServerPlayer player && PlaceBoundContainer.closeIfAny(player, InventoryCloseEvent.Reason.CANT_USE);
     }
 }

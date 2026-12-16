@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 13:17:17 +0100
+Subject: [PATCH] BTC-CORE hooks: a container tied to a place is closed when
+ its player is teleported (10.5.2)
+
+ServerPlayer#teleport calls TeleportContainerGuard.teleporting once the teleport event let the
+journey happen: a chest, furnace or villager trade the player has open is closed (reason
+TELEPORT), which ends a trade (MerchantMenu#removed -> setTradingPlayer(null) -> stopTrading).
+A menu a plugin opened (checkReachable cleared) stays open.
+
+Ported from CraftCanvasMC/Canvas 91e21cec759ad6c1bca89452c6f2dc1dfcda4b9e and 2949565d (Dueris, GPL-3.0), without the region thread parts
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index c5ae568fe112879da0367c20f2345ce4a798ca6e..db3e2ef4f5b2c889140ec3871fd0973ee41bdd9c 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1607,6 +1607,9 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         }
+         } // BTCCore - parallel-world-ticking
+         // CraftBukkit end
++        // BTC-CORE start - a container tied to a place is closed when the player is teleported (Canvas 91e21cec / 2949565d)
++        dev.btc.core.world.TeleportContainerGuard.teleporting(this);
++        // BTC-CORE end - a container tied to a place is closed when the player is teleported (Canvas 91e21cec / 2949565d)
+         if (!transition.asPassenger()) {
+             this.removeVehicle();
+         }
