@@ -51,9 +51,26 @@ class InstantPotionAmplifierTest {
     private int maxAmplifier;
 
     @BeforeEach
-    void theDefaultCap() {
-        this.maxAmplifier = BTCCoreConfig.instantPotionMaxAmplifier;
+    void aServerThatSetACapOfFour() {
+        this.maxAmplifier = BTCCoreConfig.instantPotionMaxAmplifier; // what the code starts with, the default of the key
         BTCCoreConfig.instantPotionMaxAmplifier = 4;
+    }
+
+    /** 7.11: the overflow is a bug and is fixed without a key; a cap changes what content can do, so it is off until an admin sets it. */
+    @Test
+    void the_default_of_the_key_is_no_cap_in_the_code() {
+        assertEquals(BTCCoreConfig.INSTANT_POTION_AMPLIFIER_NO_CAP, this.maxAmplifier);
+    }
+
+    @Test
+    void the_default_of_the_key_is_no_cap_in_the_shipped_yml() throws java.io.IOException {
+        try (java.io.InputStream yml = BTCCoreConfig.class.getResourceAsStream("/btccore.yml")) {
+            String text = new String(yml.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            java.util.regex.Matcher key = java.util.regex.Pattern.compile("(?m)^ +max-amplifier: +(\\d+)").matcher(text);
+
+            assertTrue(key.find(), "the key is in the file");
+            assertEquals("255", key.group(1));
+        }
     }
 
     @AfterEach
