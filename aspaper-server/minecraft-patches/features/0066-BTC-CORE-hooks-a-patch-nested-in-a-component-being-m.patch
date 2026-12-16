@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: renaud <rlpirou@gmail.com>
+Date: Wed, 16 Dec 2026 12:05:43 +0100
+Subject: [PATCH] BTC-CORE hooks: a patch nested in a component being measured
+ is encoded once, not measured again (7.12)
+
+
+diff --git a/net/minecraft/core/component/DataComponentPatch.java b/net/minecraft/core/component/DataComponentPatch.java
+index 8a4f9943a2cb581327f1d224622ce44bfcc38cd2..2ec9efc07d1ebcfd296dde33a2b2080c1a08e97d 100644
+--- a/net/minecraft/core/component/DataComponentPatch.java
++++ b/net/minecraft/core/component/DataComponentPatch.java
+@@ -69,6 +69,9 @@ public final class DataComponentPatch {
+ 
+         @Override
+         public <T> DataResult<T> encode(final DataComponentPatch input, final DynamicOps<T> ops, final T prefix) {
++            if (MEASURING.get() != null) {
++                return encodeInsideMeasure(input, ops, prefix); // BTCCore - 7.12: the measure outside already counts this patch, it is not measured again
++            }
+             // BTCCore - enabled: false measures nothing of what is stored
+             return DataComponentPatch.RAW_CODEC.encode(
+                 dev.btc.core.security.item.ItemComponentLimits.current().enabled() ? input.sanitizeOversized(ops, "persistent encode", false, false) : input, ops, prefix
+@@ -430,6 +433,37 @@ public final class DataComponentPatch {
+         return changed ? (sanitized.isEmpty() ? EMPTY : new DataComponentPatch(sanitized)) : this;
+     }
+ 
++    // BTCCore start - 7.12: set on a thread while a component is measured. The measure encodes the items a carrier holds with the codec
++    // of their components, which measured each of them before encoding it again: each level of nesting doubled the work whenever the
++    // encoder cache of the components (512 entries, shared, successes only) had been evicted in between, which a sibling holding
++    // a few hundred distinct values does. Inside a measure, a nested patch is encoded once; a component of it that fails (over a
++    // budget) is left out of the count, and the sanitation of that patch removes it when it is really written.
++    private static final ThreadLocal<Boolean> MEASURING = new ThreadLocal<>();
++
++    @SuppressWarnings({"rawtypes", "unchecked"})
++    private static <T> DataResult<T> encodeInsideMeasure(final DataComponentPatch input, final DynamicOps<T> ops, final T prefix) {
++        com.mojang.serialization.RecordBuilder<T> builder = ops.mapBuilder();
++        for (Entry<DataComponentType<?>, Object> entry : Reference2ObjectMaps.fastIterable(input.map)) {
++            DataComponentType<?> type = entry.getKey();
++            Identifier id = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type);
++            if (type.isTransient() || id == null) {
++                continue;
++            }
++            Object value = entry.getValue();
++            if (Removed.isRemoved(value)) {
++                builder.add(ops.createString(REMOVED_PREFIX + id), ops.emptyMap());
++                continue;
++            }
++            try {
++                builder.add(ops.createString(id.toString()), ((Codec)type.codecOrThrow()).encodeStart(ops, value));
++            } catch (final DecoderException | ArithmeticException | com.google.common.util.concurrent.UncheckedExecutionException over) {
++                // left to the sanitation of this patch when it is written
++            }
++        }
++        return builder.build(prefix);
++    }
++    // BTCCore end - 7.12
++
+     @SuppressWarnings({"rawtypes", "unchecked"})
+     private static io.papermc.paper.util.CountingOps.@Nullable Value encodeComplexity(
+         final DynamicOps<?> contextOps, final DataComponentType<?> type, final Object value
+@@ -438,6 +472,8 @@ public final class DataComponentPatch {
+         DynamicOps<io.papermc.paper.util.CountingOps.Value> countingOps = contextOps instanceof RegistryOps<?> registryOps
+             ? ((RegistryOps)registryOps).withParent(dev.btc.core.security.item.ItemComponentLimits.current().countingOps(type))
+             : dev.btc.core.security.item.ItemComponentLimits.current().countingOps(type);
++        final Boolean outerMeasure = MEASURING.get(); // BTCCore - 7.12
++        MEASURING.set(Boolean.TRUE); // BTCCore - 7.12
+         try {
+             DataResult<io.papermc.paper.util.CountingOps.Value> encoded = ((Codec)type.codecOrThrow()).encodeStart(countingOps, value);
+             return encoded.result().orElse(null);
+@@ -454,6 +490,9 @@ public final class DataComponentPatch {
+                 throw budgetException;
+             }
+             throw exception;
++        } finally {
++            if (outerMeasure == null) MEASURING.remove(); // BTCCore - 7.12
++            else MEASURING.set(outerMeasure); // BTCCore - 7.12
+         }
+     }
+ 
