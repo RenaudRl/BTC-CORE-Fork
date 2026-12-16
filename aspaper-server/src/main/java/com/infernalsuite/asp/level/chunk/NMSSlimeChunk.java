@@ -9,6 +9,7 @@ import com.infernalsuite.asp.api.world.SlimeChunkSection;
 import com.infernalsuite.asp.util.NmsUtil;
 import dev.btc.core.slime.EntityRestore;
 import dev.btc.core.slime.EntitySaveFailures;
+import dev.btc.core.slime.NbtStrings;
 import com.mojang.serialization.Codec;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.ChunkEntitySlices;
 import net.kyori.adventure.nbt.BinaryTag;
@@ -188,6 +189,10 @@ public class NMSSlimeChunk implements SlimeChunk {
 
                     if (entity.save(tagValueOutput)) {
                         CompoundBinaryTag saved = Converter.convertTag(tagValueOutput.buildResult());
+                        // BTC-CORE (6.8): a string the NBT format cannot write (writeUTF: 65 535 bytes) failed the save of the
+                        // whole world, for as long as the entity lived. The entity is treated as one that cannot be saved.
+                        String unwritable = NbtStrings.firstUnwritable(saved);
+                        if (unwritable != null) throw new IllegalStateException("its data holds a " + unwritable + ", more than the NBT format can write");
                         entities.add(saved);
                         this.lastSaved.put(entity.getUUID(), saved);
                     }

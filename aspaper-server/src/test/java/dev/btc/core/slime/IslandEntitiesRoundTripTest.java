@@ -631,6 +631,51 @@ class IslandEntitiesRoundTripTest {
         return spied;
     }
 
+    // ------------------------------------------------------------------ 6.8: a string of an entity too long for the NBT format
+
+    /**
+     * The binary NBT format writes strings with {@code writeUTF}: more than 65 535 bytes fail. One mob carrying such a
+     * string (a plugin's PDC) failed the save of the whole island, for as long as the mob lived: nothing of the island was
+     * saved any more.
+     */
+    @Test
+    void an_entity_with_a_string_over_65535_bytes_does_not_fail_the_save_of_the_world_and_keeps_its_last_saved_state() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+        island.promote();
+        island.writeAndReadBack("island"); // a first save that goes well
+        long kept = EntitySaveFailures.keptCount();
+        PersistentDataContainer pdc = scene.pig().getBukkitEntity().getPersistentDataContainer();
+        pdc.set(key("huge"), PersistentDataType.STRING, "x".repeat(70_000));
+
+        Island reread = org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> island.writeAndReadBack("island"),
+            "the world is saved although one entity carries a string the format cannot write");
+        pdc.remove(key("huge")); // the last saved state is the one without it
+        assertSurvived(scene, reread.load(reread.level));
+        assertEquals(kept + 1, EntitySaveFailures.keptCount(), "the entity is counted as kept at its last saved state");
+    }
+
+    @Test
+    void an_entity_with_a_string_over_65535_bytes_and_no_earlier_save_is_left_out_without_costing_the_world() throws Exception {
+        Island island = new Island("island", new SlimePropertyMap());
+        Scene scene = island.populate();
+        island.promote();
+        scene.pig().getBukkitEntity().getPersistentDataContainer().set(key("huge"), PersistentDataType.STRING, "x".repeat(70_000));
+        long lost = EntitySaveFailures.lostCount();
+
+        Island reread = org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> island.writeAndReadBack("island"),
+            "the world is saved although one entity carries a string the format cannot write");
+        Set<UUID> actual = new HashSet<>();
+        for (Entity entity : reread.load(reread.level)) actual.add(entity.getUUID());
+
+        Set<UUID> expected = new HashSet<>();
+        for (Entity entity : scene.saved()) {
+            if (entity != scene.pig()) expected.add(entity.getUUID());
+        }
+        assertEquals(expected, actual, "every entity but the one that carries the string");
+        assertEquals(lost + 1, EntitySaveFailures.lostCount());
+    }
+
     // ------------------------------------------------------------------ what survives
 
     private static void assertSurvived(Scene scene, List<Entity> reloaded) throws Exception {
