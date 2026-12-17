@@ -135,6 +135,23 @@ Derived from other forks, with their notices kept:
   chunks to spawn phantoms" (Gale, from MultiPaper by PureGero, GPL-3.0-only) and Leaf 0009 "Reduce
   projectile chunk loading" (Gale, from Airplane by Technove, GPL-3.0-only), same Leaf revision;
   opt-in, with per-world and per-projectile counters in place of Airplane's statics.
+- `aspaper-server/src/main/java/dev/btc/core/security/item/` (`ItemComponentLimits`, `UnsafeEquipment`,
+  `ItemSanitationLog`), the oversized-stack, instant-effect, command-nesting, duplicate-UUID, debug-stick
+  and minecart/vehicle-collision patches — fixes taken from ScissorsMC/Scissors-ASP (GPL-3.0; base Paper
+  26.3 build 273), credited by commit in the history of this repository: `a5bea5fdcc`, `efac43ca5e`,
+  `b00fecccd2`, `3090705722`, `bef020abcd`, `8394233615`, `b3d0a42ada`, `ed6f5763df`, `70ecf94ad4`,
+  and Scissors patches 0001 and 0002. The limits on item components are ours (higher than Scissors', so a shulker
+  box holding items with a long lore is kept), as are the quarantine, the creative-slot guard and every
+  option key.
+- The autosave spread and the closing of a container at a teleport — CraftCanvasMC/Canvas `1a05366b`,
+  `91e21cec`, `2949565d` (Dueris, GPL-3.0), without the Folia region-thread parts. The container closed
+  when its player mounts a vehicle — Xymb's MultiPaper patch 0274 "Fix Ikea dupe" `dc21c97c` (GPL-3.0),
+  extended to mounting.
+- Fixes Paper had not merged: #13707 / #13782 (a denied block with an allowed item use, Szybks `7c590058`),
+  #14546 (advancements saved before a reload), #14605 (the join teleport anchor, xxApfelsaft), #14571 and
+  #14464 (leaks of the Bukkit and the entity schedulers), #14565 (`RedstoneWireTurbo`), #14581 (races of
+  the command tree). ASP fixes taken from the forks of Szybks and from ASP `develop`: #177 (persistent
+  data container of a Slime world), #164 (stable world UUID, opt-in), #208, #211, #212.
 
 ## 2. Statement of modifications
 

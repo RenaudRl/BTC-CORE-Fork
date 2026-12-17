@@ -20,7 +20,7 @@ BTC Core provides a public API for external plugins to access its features. The 
 <dependency>
     <groupId>dev.btc.core</groupId>
     <artifactId>api</artifactId>
-    <version>26.3.build.6-alpha</version>
+    <version>26.3.build.7-alpha</version>
     <scope>provided</scope>
 </dependency>
 ```
@@ -289,6 +289,11 @@ SlimeWorld clone = slimeAPI.cloneUnloadedWorld("template", "player_island", load
 // Save and migrate
 slimeAPI.saveWorld(world);
 slimeAPI.migrateWorld("worldName", oldLoader, newLoader);
+
+// Delete a world from its loader (since 26.3.build.7-alpha). Waits for the last save of the world
+// still being written, so the world cannot come back when that save lands. Blocking I/O: call it
+// off the main thread and off region threads, after the world is unloaded.
+slimeAPI.deleteWorld(loader, "player_island");
 ```
 
 ## Custom Events
