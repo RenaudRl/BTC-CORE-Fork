@@ -36,13 +36,18 @@ public final class CreativeCarry {
     public static final int RESEND_INTERVAL_TICKS = 20;
 
     private @Nullable ItemStack taken;
+    private int takenFrom = -1;
     private int takenTick;
     private @Nullable WeakReference<Object> takenLevel;
     private @Nullable Object takenMode;
 
-    /** {@code item} was taken out of a slot by a creative packet at {@code tick}, in {@code level}, in game mode {@code mode}. */
-    public void take(final ItemStack item, final int tick, final Object level, final @Nullable Object mode) {
+    /**
+     * {@code item} was taken out of slot {@code from} by a creative packet at {@code tick}, in {@code level}, in game mode
+     * {@code mode}.
+     */
+    public void take(final ItemStack item, final int from, final int tick, final Object level, final @Nullable Object mode) {
         this.taken = item;
+        this.takenFrom = from;
         this.takenTick = tick;
         this.takenLevel = new WeakReference<>(level);
         this.takenMode = mode;
@@ -61,9 +66,19 @@ public final class CreativeCarry {
         return this.taken;
     }
 
+    /**
+     * The slot the item waiting to be put down was taken out of. When the server keeps the item of a slot against a skeleton (a
+     * heavy paper put into a bundle by the client, which comes back over the bytes and is kept as it was), the item taken up
+     * goes back there, if that slot is still empty: the server holds it nowhere else.
+     */
+    public int takenFrom() {
+        return this.taken == null ? -1 : this.takenFrom;
+    }
+
     /** The item was put down: it is not given back again. */
     public void putDown() {
         this.taken = null;
+        this.takenFrom = -1;
         this.takenLevel = null;
         this.takenMode = null;
     }

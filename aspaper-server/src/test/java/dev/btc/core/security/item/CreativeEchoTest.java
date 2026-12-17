@@ -242,6 +242,54 @@ class CreativeEchoTest {
         assertTrue(ItemStack.matches(bundle, player.in(SLOT_B)), "and is given back once");
     }
 
+    // ---- bench replay, a heavy paper put into the bundle by the client: the server keeps its bundle ------------------------
+
+    private static final int PAPER_SLOT = 9;
+
+    /** The bundle of the server with one more heavy paper, as the client builds it when the paper is put in. */
+    private static ItemStack withOneMorePaper(final ItemStack bundle, final ItemStack paper) {
+        final ItemStack more = bundle.copy();
+        final List<ItemStackTemplate> papers = new ArrayList<>(bundle.get(DataComponents.BUNDLE_CONTENTS).items());
+        papers.add(ItemStackTemplate.fromNonEmptyStack(paper));
+        more.set(DataComponents.BUNDLE_CONTENTS, new BundleContents(papers));
+        return more;
+    }
+
+    @Test
+    void a_paper_the_client_puts_into_a_bundle_the_server_keeps_goes_back_to_its_slot() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final ItemStack paper = paper("x", 16_000);
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_B, bundle);
+        player.put(PAPER_SLOT, paper);
+
+        player.sends(PAPER_SLOT, ItemStack.EMPTY); // the paper taken up
+        player.sends(SLOT_B, ClientWire.receivedInCreative(withOneMorePaper(bundle, paper))); // the bundle of 17, over the bytes: kept at 16
+
+        assertTrue(ItemStack.matches(bundle, player.in(SLOT_B)), "the server keeps its bundle of 16");
+        assertTrue(ItemStack.matches(paper, player.in(PAPER_SLOT)), "the paper is lost: " + player.in(PAPER_SLOT));
+        assertEquals(1, player.sentBackFor(PAPER_SLOT).size(), "the client is shown the paper back");
+        player.sends(PAPER_SLOT, ItemStack.EMPTY); // the paper taken up again: once more in the memory, nowhere else
+        player.sends(SLOT_B, ClientWire.receivedInCreative(withOneMorePaper(bundle, paper)));
+        assertTrue(ItemStack.matches(paper, player.in(PAPER_SLOT)), "back once more");
+        assertTrue(ItemStack.matches(bundle, player.in(SLOT_B)));
+    }
+
+    @Test
+    void a_paper_taken_up_does_not_go_back_to_its_slot_when_something_else_is_there() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final ItemStack paper = paper("x", 16_000);
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_B, bundle);
+        player.put(PAPER_SLOT, paper);
+
+        player.sends(PAPER_SLOT, ItemStack.EMPTY);
+        player.sends(PAPER_SLOT, new ItemStack(Items.STONE, 3));
+        player.sends(SLOT_B, ClientWire.receivedInCreative(withOneMorePaper(bundle, paper)));
+
+        assertTrue(ItemStack.matches(new ItemStack(Items.STONE, 3), player.in(PAPER_SLOT)), "nothing is put over what the slot holds");
+    }
+
     // ---- L3: a packet of a few bytes does not get 769 KiB sent back at will ------------------------------------------------
 
     /** A stone whose max_stack_size of 500 travels as a VarInt and that the persistent codec (1 to 99) refuses: a few bytes, left out. */
