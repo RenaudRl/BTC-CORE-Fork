@@ -6,20 +6,50 @@ Subject: [PATCH] BTC-CORE hooks: an item a creative client sends back without
  (7.12 Q1C)
 
 
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index db3e2ef4f5b2c889140ec3871fd0973ee41bdd9c..b58c3f3249118f600965f6d54a11d4b537279203 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -2445,6 +2445,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         if (event == null) return null;
+         if (event.isCancelled()) return event; // need to return the event for the cancel message
+         // Paper end - Expand PlayerGameModeChangeEvent
++        this.connection.forgetCreativeCarry(); // BTCCore - 7.12 Q1C: out of creative and back, an item taken before is not given back
+         this.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.CHANGE_GAME_MODE, mode.getId()));
+         if (mode == GameType.SPECTATOR) {
+             this.removeEntitiesOnShoulder();
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..4e4ab7e01b100d43f6773181bc590ad07258c215 100644
+index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..eaacaea8e06687383da0548c150d0b70d3ac3e34 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -274,6 +274,8 @@ public class ServerGamePacketListenerImpl
      public ServerPlayer player;
      public final PlayerChunkSender chunkSender;
      private long lastClampedCreativeStackWarning; // BTCCore - Scissors-ASP a5bea5fdcc: rate-limit the log of a clamped creative stack
-+    private ItemStack creativeCarried; // BTCCore - 7.12 Q1C: the last item a creative packet took out of a slot (null: none), the creative cursor is on the client
++    private dev.btc.core.security.item.CreativeCarry creativeCarry; // BTCCore - 7.12 Q1C: the last item a creative packet took out of a slot, the creative cursor is on the client (made when first used)
 +    private long lastCreativeKeptWarning; // BTCCore - 7.12 Q1C: rate-limit the log of an item kept or given back
      private long lastNestedCommandSuggestionWarning; // BTCCore - Scissors-ASP patch 0001: rate-limit the log of a dropped completion request
      private int tickCount;
      private int ackBlockChangesUpTo = -1;
-@@ -3655,8 +3657,33 @@ public class ServerGamePacketListenerImpl
+@@ -3152,6 +3154,7 @@ public class ServerGamePacketListenerImpl
+         ServerboundClientCommandPacket.Action action = packet.getAction();
+         switch (action) {
+             case PERFORM_RESPAWN:
++                this.forgetCreativeCarry(); // BTCCore - 7.12 Q1C: the same ServerPlayer lives on, a restored inventory must not get an item back a second time
+                 if (this.player.wonGame) {
+                     this.player.wonGame = false;
+                     this.player = this.server.getPlayerList().respawn(this.player, true, Entity.RemovalReason.CHANGED_DIMENSION, RespawnReason.END_PORTAL); // CraftBukkit
+@@ -3203,6 +3206,9 @@ public class ServerGamePacketListenerImpl
+     public void handleContainerClose(ServerboundContainerClosePacket packet, org.bukkit.event.inventory.InventoryCloseEvent.Reason reason) {
+         // Paper end - Inventory close reason
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
++        if (packet.getContainerId() == 0) {
++            this.forgetCreativeCarry(); // BTCCore - 7.12 Q1C: the move of a creative item ends with its inventory
++        }
+         // BTC-CORE start - Sentinel integrity seam
+         if (reason == org.bukkit.event.inventory.InventoryCloseEvent.Reason.PLAYER) { // the client's own close: the id it names and the one closed below
+             dev.btc.core.integrity.SentinelHooks.containerClose(this.player.getUUID(), packet.getContainerId(), this.player.containerMenu.containerId);
+@@ -3655,8 +3661,34 @@ public class ServerGamePacketListenerImpl
              }
  
              boolean validSlot = packet.slotNum() >= 1 && packet.slotNum() <= 45;
@@ -27,7 +57,8 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..4e4ab7e01b100d43f6773181bc590ad0
 +            // the server. The bound going out is in nodes: a creative client sends back a bundle of 769 KiB as it got it, and its content was lost.
 +            boolean carriedBack = false;
 +            ItemStack held = validSlot ? this.player.inventoryMenu.getSlot(packet.slotNum()).getItem() : ItemStack.EMPTY;
-+            switch (dev.btc.core.security.item.CreativeSlotGuard.decide(itemStack, held, validSlot || drop ? this.creativeCarried : null)) {
++            ItemStack carried = validSlot || drop ? this.creativeCarry().carried(this.tickCount, this.player.level(), this.player.gameMode()) : null;
++            switch (dev.btc.core.security.item.CreativeSlotGuard.decide(itemStack, held, carried)) {
 +                case KEEP -> {
 +                    this.warnCreativeKept("kept the {} of slot {} of {}: the client sent it back without a component over the bytes a client may send", held, packet.slotNum());
 +                    return;
@@ -39,8 +70,8 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..4e4ab7e01b100d43f6773181bc590ad0
 +                    return;
 +                }
 +                case CARRIED -> {
-+                    itemStack = this.creativeCarried;
-+                    this.creativeCarried = null; // given back once
++                    itemStack = carried;
++                    this.creativeCarry().putDown(); // given back once
 +                    carriedBack = true;
 +                    this.warnCreativeKept("gave back the {} the client took out of a slot, put in slot {} by {}: it came back without a component over the bytes a client may send", itemStack, packet.slotNum());
 +                }
@@ -54,24 +85,39 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..4e4ab7e01b100d43f6773181bc590ad0
              if (sanitizedItem != itemStack) {
                  long now = Util.getMillis();
                  if (now - this.lastClampedCreativeStackWarning >= 1000L) { // rate limit: a client can send this every tick
-@@ -3705,6 +3732,12 @@ public class ServerGamePacketListenerImpl
+@@ -3705,6 +3737,12 @@ public class ServerGamePacketListenerImpl
              }
              // CraftBukkit end
              if (validSlot && validData) {
 +                // BTCCore start - 7.12 Q1C: the item taken out of the slot is in the cursor of the client now, which may only send it back without what it could not send
 +                ItemStack previous = this.player.inventoryMenu.getSlot(packet.slotNum()).getItem();
 +                if (!previous.isEmpty() && !ItemStack.matches(previous, itemStack)) {
-+                    this.creativeCarried = previous.copy();
++                    this.creativeCarry().take(previous.copy(), this.tickCount, this.player.level(), this.player.gameMode());
 +                }
 +                // BTCCore end - 7.12 Q1C
                  this.player.inventoryMenu.getSlot(packet.slotNum()).setByPlayer(itemStack);
                  this.player.inventoryMenu.setRemoteSlot(packet.slotNum(), itemStack);
                  this.player.inventoryMenu.broadcastChanges();
-@@ -3732,6 +3765,16 @@ public class ServerGamePacketListenerImpl
+@@ -3732,6 +3770,31 @@ public class ServerGamePacketListenerImpl
          }
      }
  
-+    // BTCCore start - 7.12 Q1C: one line a second at most, a creative client sends its slots back every time it opens its inventory
++    // BTCCore start - 7.12 Q1C
++    private dev.btc.core.security.item.CreativeCarry creativeCarry() {
++        if (this.creativeCarry == null) {
++            this.creativeCarry = new dev.btc.core.security.item.CreativeCarry();
++        }
++        return this.creativeCarry;
++    }
++
++    // A death, a change of game mode or the inventory closed: the item a creative packet took out of a slot is not given back any more
++    public void forgetCreativeCarry() {
++        if (this.creativeCarry != null) {
++            this.creativeCarry.forget();
++        }
++    }
++
++    // one line a second at most, a creative client sends its slots back every time it opens its inventory
 +    private void warnCreativeKept(final String message, final ItemStack item, final int slot) {
 +        long now = Util.getMillis();
 +        if (now - this.lastCreativeKeptWarning >= 1000L) {

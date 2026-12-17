@@ -1,0 +1,203 @@
+package dev.btc.core.security.item;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
+
+import io.papermc.paper.configuration.GlobalConfiguration;
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.network.PacketProcessor;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
+import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundContainerClosePacket;
+import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.util.Prediction;
+import net.minecraft.util.TickThrottler;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.flag.FeatureFlags;
+import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
+import org.bukkit.craftbukkit.CraftServer;
+import org.bukkit.craftbukkit.inventory.CraftInventoryView;
+import org.bukkit.event.Event;
+import org.bukkit.event.inventory.InventoryCreativeEvent;
+import org.bukkit.plugin.PluginManager;
+import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
+
+/**
+ * 7.12 Q1C: a creative player whose slots hold what the real handler of the creative slot packet puts in them, with the world,
+ * the game mode and the tick of its connection, the items it drops and the slots the server sends back to it.
+ */
+final class CreativeInventory {
+
+    final Map<Integer, ItemStack> slots = new HashMap<>();
+    final List<ItemStack> dropped = new ArrayList<>();
+    private final Map<Integer, Slot> slotMocks = new HashMap<>();
+    private final ServerGamePacketListenerImpl listener;
+    private final ServerGamePacketListenerImpl sentBack = mock(ServerGamePacketListenerImpl.class);
+    private final ServerPlayer player = mock(ServerPlayer.class);
+    private final PluginManager plugins = mock(PluginManager.class);
+    private final MinecraftServer server = mock(MinecraftServer.class);
+    private boolean denyNext;
+
+    CreativeInventory() throws ReflectiveOperationException {
+        this.listener = mock(ServerGamePacketListenerImpl.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
+        final PacketProcessor processor = mock(PacketProcessor.class);
+        final InventoryMenu menu = mock(InventoryMenu.class);
+        final CraftServer craftServer = mock(CraftServer.class);
+
+        when(processor.isSameThread()).thenReturn(true);
+        when(this.server.packetProcessor()).thenReturn(processor);
+        this.inWorld(this.newLevel());
+        this.inMode(GameType.CREATIVE);
+        when(this.player.hasInfiniteMaterials()).thenReturn(true);
+        doAnswer(call -> this.dropped.add(call.getArgument(0))).when(this.player).drop(any(ItemStack.class), anyBoolean(), any(Prediction.class));
+        when(menu.getSlot(anyInt())).thenAnswer(call -> this.slot(call.getArgument(0)));
+        when(menu.getBukkitView()).thenReturn(mock(CraftInventoryView.class));
+        when(craftServer.getPluginManager()).thenReturn(this.plugins);
+        doAnswer(call -> {
+            if (this.denyNext && call.getArgument(0) instanceof InventoryCreativeEvent event) {
+                this.denyNext = false;
+                event.setResult(Event.Result.DENY);
+            }
+            return null;
+        }).when(this.plugins).callEvent(any());
+        set(Player.class, this.player, "inventoryMenu", menu);
+        set(ServerPlayer.class, this.player, "connection", this.sentBack);
+        this.listener.player = this.player;
+        set(findDeclaring(this.listener.getClass(), "cserver"), this.listener, "cserver", craftServer);
+        set(ServerGamePacketListenerImpl.class, this.listener, "dropSpamThrottler", new TickThrottler(20, 1480));
+    }
+
+    /** A world of the same server. */
+    ServerLevel newLevel() {
+        final ServerLevel level = mock(ServerLevel.class);
+        when(level.getServer()).thenReturn(this.server);
+        when(level.enabledFeatures()).thenReturn(FeatureFlags.REGISTRY.allFlags());
+        return level;
+    }
+
+    void inWorld(final ServerLevel level) {
+        when(this.player.level()).thenReturn(level);
+    }
+
+    void inMode(final GameType mode) {
+        when(this.player.gameMode()).thenReturn(mode);
+    }
+
+    /** The tick count of the connection. */
+    void atTick(final int tick) throws ReflectiveOperationException {
+        set(ServerGamePacketListenerImpl.class, this.listener, "tickCount", tick);
+    }
+
+    /** The next creative event is refused by a plugin. */
+    void denyNextEvent() {
+        this.denyNext = true;
+    }
+
+    /** Drops are refused by the spam limiter from now on. */
+    void dropsThrottled(final boolean throttled) throws ReflectiveOperationException {
+        set(ServerGamePacketListenerImpl.class, this.listener, "dropSpamThrottler", new TickThrottler(20, throttled ? 0 : 1480));
+    }
+
+    private Slot slot(final int index) {
+        return this.slotMocks.computeIfAbsent(index, i -> {
+            final Slot slot = mock(Slot.class);
+            when(slot.getItem()).thenAnswer(call -> this.in(i));
+            doAnswer(call -> this.slots.put(i, call.getArgument(0))).when(slot).setByPlayer(any(ItemStack.class));
+            return slot;
+        });
+    }
+
+    ItemStack in(final int index) {
+        return this.slots.getOrDefault(index, ItemStack.EMPTY);
+    }
+
+    void put(final int index, final ItemStack stack) {
+        this.slots.put(index, stack);
+    }
+
+    /** The client sends {@code stack} for slot {@code index} (negative: dropped out of the inventory). */
+    void sends(final int index, final ItemStack stack) {
+        try (MockedStatic<GlobalConfiguration> configuration = mockStatic(GlobalConfiguration.class)) {
+            final GlobalConfiguration paper = new GlobalConfiguration();
+            paper.unsupportedSettings = paper.new UnsupportedSettings();
+            configuration.when(GlobalConfiguration::get).thenReturn(paper);
+            this.listener.handleSetCreativeModeSlot(new ServerboundSetCreativeModeSlotPacket((short) index, stack));
+        }
+    }
+
+    /** The client asks to respawn after a death; what the player list does then is not under test. */
+    void respawns() {
+        when(this.player.getHealth()).thenReturn(0.0F);
+        try {
+            this.listener.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+        } catch (final RuntimeException afterTheRespawnStarted) {
+            // the player list of a mocked server
+        }
+    }
+
+    /** The client closes its inventory (container 0); what the close event does then is not under test. */
+    void closesInventory() {
+        try {
+            this.listener.handleContainerClose(new ServerboundContainerClosePacket(0));
+        } catch (final RuntimeException afterTheCloseStarted) {
+            // the close event of a mocked player
+        }
+    }
+
+    /** The slot packets the server sent back for slot {@code index}. */
+    List<ItemStack> sentBackFor(final int index) {
+        final ArgumentCaptor<Packet<?>> packets = ArgumentCaptor.forClass(Packet.class);
+        try {
+            verify(this.sentBack, atLeast(0)).send(packets.capture());
+        } catch (final AssertionError none) {
+            return List.of();
+        }
+        final List<ItemStack> items = new ArrayList<>();
+        for (final Packet<?> packet : packets.getAllValues()) {
+            if (packet instanceof ClientboundContainerSetSlotPacket slotPacket && slotPacket.getSlot() == index) {
+                items.add(slotPacket.getItem());
+            }
+        }
+        return items;
+    }
+
+    private static Class<?> findDeclaring(final Class<?> type, final String field) {
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            try {
+                c.getDeclaredField(field);
+                return c;
+            } catch (final NoSuchFieldException next) {
+                // look up
+            }
+        }
+        throw new IllegalStateException(field);
+    }
+
+    private static void set(final Class<?> declaring, final Object target, final String name, final Object value) throws ReflectiveOperationException {
+        final Field field = declaring.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+}
