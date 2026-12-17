@@ -55,7 +55,8 @@ public final class CreativeCarry {
      */
     @FunctionalInterface
     public interface Rescue {
-        void rescue(ItemStack item, Release why);
+        /** {@code copiesAtTake}: how many other slots held the same item when it was taken (more now: it was put down whole). */
+        void rescue(ItemStack item, Release why, int copiesAtTake);
     }
 
     private final Rescue rescue;
@@ -66,18 +67,21 @@ public final class CreativeCarry {
 
     private @Nullable ItemStack taken;
     private int takenFrom = -1;
+    private int takenCopies;
     private int takenTick;
     private @Nullable WeakReference<Object> takenLevel;
     private @Nullable Object takenMode;
 
     /**
      * {@code item} was taken out of slot {@code from} by a creative packet at {@code tick}, in {@code level}, in game mode
-     * {@code mode}. An item still waiting is rescued first ({@link Release#REPLACED}).
+     * {@code mode}, while {@code copiesElsewhere} other slots held the same item. An item still waiting is let go first
+     * ({@link Release#REPLACED}); the rescue only gives back an item the client could not send whole.
      */
-    public void take(final ItemStack item, final int from, final int tick, final Object level, final @Nullable Object mode) {
+    public void take(final ItemStack item, final int from, final int copiesElsewhere, final int tick, final Object level, final @Nullable Object mode) {
         this.release(Release.REPLACED);
         this.taken = item;
         this.takenFrom = from;
+        this.takenCopies = copiesElsewhere;
         this.takenTick = tick;
         this.takenLevel = new WeakReference<>(level);
         this.takenMode = mode;
@@ -108,9 +112,10 @@ public final class CreativeCarry {
     /** The item waiting to be put down leaves the memory without being given back: it is rescued, once. */
     private void release(final Release why) {
         final ItemStack item = this.taken;
+        final int copies = this.takenCopies;
         this.putDown();
         if (item != null && !item.isEmpty()) {
-            this.rescue.rescue(item, why);
+            this.rescue.rescue(item, why, copies);
         }
     }
 

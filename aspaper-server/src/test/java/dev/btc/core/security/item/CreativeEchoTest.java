@@ -292,6 +292,33 @@ class CreativeEchoTest {
     }
 
     @Test
+    void a_light_item_taken_up_and_put_down_whole_elsewhere_is_there_once_after_the_close() throws ReflectiveOperationException {
+        final ItemStack light = new ItemStack(Items.DIAMOND_SWORD);
+        light.set(DataComponents.CUSTOM_NAME, Component.literal("Light"));
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_A, light);
+
+        player.sends(SLOT_A, ItemStack.EMPTY); // taken up: the client holds it whole
+        player.sends(SLOT_C, ClientWire.receivedInCreative(light)); // and puts it down whole
+        player.closesInventory();
+
+        assertEquals(1, player.count(light), "a light item is never remembered: " + player.slots);
+    }
+
+    @Test
+    void a_heavy_item_taken_up_and_put_down_whole_elsewhere_is_there_once_after_the_close() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_A, bundle);
+
+        player.sends(SLOT_A, ItemStack.EMPTY); // taken up, remembered
+        player.sends(SLOT_C, bundle.copy()); // put down whole: not a vanilla client (over the bytes it may send), simulated
+        player.closesInventory();
+
+        assertEquals(1, player.count(bundle), "the memory is let go when the item comes back whole: " + player.slots);
+    }
+
+    @Test
     void an_item_let_go_at_the_close_with_the_inventory_full_is_written_to_the_quarantine() throws Exception {
         final String marker = "q" + Long.toString(System.nanoTime(), 36);
         final ItemStack bundle = serverBundle(marker);
