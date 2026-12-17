@@ -8,6 +8,7 @@ import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.component.TypedDataComponent;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
@@ -205,6 +206,47 @@ class CreativeEchoTest {
         player.sends(SLOT_A, ItemStack.EMPTY);
 
         assertTrue(player.in(INVENTORY_SLOT).get(DataComponents.BUNDLE_CONTENTS).isEmpty(), "a take out that is not the same move");
+    }
+
+    // ---- L3: a packet of a few bytes does not get 769 KiB sent back at will ------------------------------------------------
+
+    /** A stone whose max_stack_size of 500 travels as a VarInt and that the persistent codec (1 to 99) refuses: a few bytes, left out. */
+    private static ItemStack tinyStrippedStone() {
+        return ClientWire.receivedInCreative(Items.STONE, List.of(new TypedDataComponent<>(DataComponents.MAX_STACK_SIZE, 500)));
+    }
+
+    @Test
+    void a_tiny_packet_gets_the_bundle_of_its_slot_sent_again_at_most_once_a_second() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_A, bundle);
+        final ItemStack tiny = tinyStrippedStone();
+        assertTrue(tiny.componentsStrippedDuringDecode().contains(DataComponents.MAX_STACK_SIZE), "left out at the decode");
+
+        player.atTick(100);
+        player.sends(SLOT_A, tiny);
+        player.sends(SLOT_A, tiny);
+        player.atTick(100 + CreativeCarry.RESEND_INTERVAL_TICKS - 1);
+        player.sends(SLOT_A, tiny);
+
+        assertEquals(1, player.sentBackFor(SLOT_A).size(), "the bundle of 769 KiB sent again for each packet of a few bytes");
+        player.atTick(100 + CreativeCarry.RESEND_INTERVAL_TICKS);
+        player.sends(SLOT_A, tiny);
+        assertEquals(2, player.sentBackFor(SLOT_A).size());
+        assertTrue(ItemStack.matches(bundle, player.in(SLOT_A)), "the server keeps its bundle");
+    }
+
+    @Test
+    void a_bundle_given_back_is_not_sent_again_the_client_holds_it() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_A, bundle);
+
+        player.sends(SLOT_A, ItemStack.EMPTY);
+        player.sends(SLOT_B, ClientWire.receivedInCreative(sentToClient(bundle)));
+
+        assertTrue(ItemStack.matches(bundle, player.in(SLOT_B)));
+        assertEquals(0, player.sentBackFor(SLOT_B).size(), "a skeleton of a few bytes would get the item it claims sent back");
     }
 
     @Test

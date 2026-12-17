@@ -27,6 +27,13 @@ public final class CreativeCarry {
      */
     public static final int PENDING_PUT_MAX_AGE_TICKS = 1;
 
+    /**
+     * A slot the server keeps against an item that lost a component is shown again to the client at most once in this many
+     * ticks (1 s): a packet of a few bytes (a component the persistent codec refuses) would otherwise get the item of the
+     * slot, up to the bound going out (about 769 KiB for a bundle of 256 000 nodes), sent again at every packet.
+     */
+    public static final int RESEND_INTERVAL_TICKS = 20;
+
     private @Nullable ItemStack taken;
     private int takenTick;
     private @Nullable WeakReference<Object> takenLevel;
@@ -64,6 +71,28 @@ public final class CreativeCarry {
     public void forget() {
         this.putDown();
         this.pendingDone();
+    }
+
+    // ---- a slot shown again (L3) -----------------------------------------------------------------------------------
+
+    private static final int NEVER = Integer.MIN_VALUE;
+    private int @Nullable [] lastResend;
+
+    /** Whether slot {@code slot} (0 to 45) may be shown again at {@code tick}; counts it as shown when it may. */
+    public boolean mayResend(final int slot, final int tick) {
+        if (slot < 0 || slot > 45) {
+            return true;
+        }
+        if (this.lastResend == null) {
+            this.lastResend = new int[46];
+            java.util.Arrays.fill(this.lastResend, NEVER);
+        }
+        final int last = this.lastResend[slot];
+        if (last != NEVER && tick - last >= 0 && tick - last < RESEND_INTERVAL_TICKS) {
+            return false;
+        }
+        this.lastResend[slot] = tick;
+        return true;
     }
 
     // ---- an item put down before it is taken out (M2) ------------------------------------------------------------
