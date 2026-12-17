@@ -109,7 +109,7 @@ index db3e2ef4f5b2c889140ec3871fd0973ee41bdd9c..b58c3f3249118f600965f6d54a11d4b5
          if (mode == GameType.SPECTATOR) {
              this.removeEntitiesOnShoulder();
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..ff075e2a68ab75b9c753d61927e9f4522e5952dd 100644
+index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..cfd84877b4502a8d5d6bd25b74aa4127f1202969 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -274,6 +274,8 @@ public class ServerGamePacketListenerImpl
@@ -147,7 +147,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..ff075e2a68ab75b9c753d61927e9f452
          // BTC-CORE start - Sentinel integrity seam
          if (reason == org.bukkit.event.inventory.InventoryCloseEvent.Reason.PLAYER) { // the client's own close: the id it names and the one closed below
              dev.btc.core.integrity.SentinelHooks.containerClose(this.player.getUUID(), packet.getContainerId(), this.player.containerMenu.containerId);
-@@ -3655,8 +3662,39 @@ public class ServerGamePacketListenerImpl
+@@ -3655,8 +3662,54 @@ public class ServerGamePacketListenerImpl
              }
  
              boolean validSlot = packet.slotNum() >= 1 && packet.slotNum() <= 45;
@@ -181,6 +181,21 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..ff075e2a68ab75b9c753d61927e9f452
 +                case SENT -> {
 +                }
 +            }
++            if (validSlot && itemStack.isEmpty() && !held.isEmpty()) {
++                // Q on a slot whose throw did not happen (a plugin cancelled it, or the limiter of drops): the client empties the slot after
++                // the throw, the server keeps its item there and shows it again. Not taken up: closed, the memory would have lost it.
++                dev.btc.core.security.item.CreativeCarry.CancelledThrow cancelled = this.creativeCarry().cancelledThrowBefore(held, this.tickCount, this.player.level(), this.player.gameMode());
++                if (cancelled != null) {
++                    int back = cancelled.returnedSlot();
++                    if (back >= 1 && back <= 45 && back != packet.slotNum() && this.player.inventoryMenu.getSlot(back).getItem() == cancelled.returned()) {
++                        this.player.inventoryMenu.getSlot(back).setByPlayer(ItemStack.EMPTY); // the copy of the client the cancel put back stands for this item: moved, not copied
++                    }
++                    this.warnCreativeKept("kept the {} in slot {} of {}: its throw did not happen, the item stays where it was", held, packet.slotNum());
++                    this.resendCreativeSlot(packet.slotNum(), false);
++                    this.player.inventoryMenu.broadcastChanges();
++                    return;
++                }
++            }
 +            // BTCCore end - 7.12 Q1C
              // BTCCore start - Scissors-ASP a5bea5fdcc: a stack above the maximum of its item is brought back to it instead of being ignored
 -            ItemStack sanitizedItem = ItemStack.sanitizeCreativeItem(itemStack);
@@ -188,7 +203,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..ff075e2a68ab75b9c753d61927e9f452
              if (sanitizedItem != itemStack) {
                  long now = Util.getMillis();
                  if (now - this.lastClampedCreativeStackWarning >= 1000L) { // rate limit: a client can send this every tick
-@@ -3705,14 +3743,66 @@ public class ServerGamePacketListenerImpl
+@@ -3705,33 +3758,203 @@ public class ServerGamePacketListenerImpl
              }
              // CraftBukkit end
              if (validSlot && validData) {
@@ -246,17 +261,28 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..ff075e2a68ab75b9c753d61927e9f452
                  if (this.dropSpamThrottler.isUnderThreshold()) {
                      this.dropSpamThrottler.increment();
 -                    this.player.drop(itemStack, true, Prediction.PREDICTED);
++                    boolean skeleton = !carriedBack && !packet.itemStack().componentsStrippedDuringDecode().isEmpty(); // BTCCore - 7.12 Q1C
++                    ItemStack[] before = skeleton ? this.creativeSlotsBefore() : null; // BTCCore - 7.12 Q1C: where a cancelled drop puts the item back
 +                    net.minecraft.world.entity.item.ItemEntity thrown = this.player.drop(itemStack, true, Prediction.PREDICTED); // BTCCore - 7.12 Q1C: the entity
 +                    if (carriedBack) {
-+                        this.creativeCarry().putDown(); // BTCCore - 7.12 Q1C: given back once, dropped
-+                    } else if (thrown != null && !packet.itemStack().componentsStrippedDuringDecode().isEmpty()) {
++                        this.creativeCarry().putDown(); // BTCCore - 7.12 Q1C: given back once, dropped (or put back in the inventory by a cancelled drop)
++                    } else if (thrown != null && skeleton) {
 +                        // BTCCore - 7.12 Q1C: Q on a slot throws the client's copy first, then empties the slot: the item of the server may come out just after
 +                        this.creativeCarry().waitForTakeOutAfterThrow(packet.itemStack(), thrown, this.tickCount, this.player.level(), this.player.gameMode());
++                    } else if (skeleton) {
++                        // BTCCore - 7.12 Q1C: a plugin cancelled the drop (a confirmation asked first): the slot emptied just after keeps its item
++                        int back = this.creativeSlotPutBack(before, itemStack);
++                        this.creativeCarry().throwCancelled(packet.itemStack(), back, back >= 0 ? this.player.inventoryMenu.getSlot(back).getItem() : null,
++                            this.tickCount, this.player.level(), this.player.gameMode());
 +                    }
                  } else {
                      LOGGER.warn("Player {} was dropping items too fast in creative mode, ignoring.", this.player.getPlainTextName());
++                    if (!carriedBack && !packet.itemStack().componentsStrippedDuringDecode().isEmpty()) {
++                        // BTCCore - 7.12 Q1C: the throw held back, the slot emptied just after keeps its item
++                        this.creativeCarry().throwCancelled(packet.itemStack(), -1, null, this.tickCount, this.player.level(), this.player.gameMode());
++                    }
                  }
-@@ -3720,18 +3810,105 @@ public class ServerGamePacketListenerImpl
+             }
              // BTCCore start - Scissors-ASP 3090705722: force the client to match the server after a component of its item was stripped
              // The client applied its own item when it loaded a saved toolbar; broadcastChanges() does not resend the slot because
              // setRemoteSlot() already marked it as synced, so the server's real content of the slot is pushed explicitly.
@@ -347,6 +373,26 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..ff075e2a68ab75b9c753d61927e9f452
 +        } finally {
 +            buffer.release();
 +        }
++    }
++
++    private ItemStack[] creativeSlotsBefore() {
++        ItemStack[] items = new ItemStack[46];
++        for (int slot = 0; slot <= 45; slot++) {
++            items[slot] = this.player.inventoryMenu.getSlot(slot).getItem();
++        }
++        return items;
++    }
++
++    // The slot an empty slot of which a cancelled drop filled with a copy of {@code dropped} (LivingEntity#drop gives it back to the
++    // hand or the first free slot), or -1: merged into a stack, or nowhere
++    private int creativeSlotPutBack(final ItemStack[] before, final ItemStack dropped) {
++        for (int slot = 1; slot <= 45; slot++) {
++            ItemStack now = this.player.inventoryMenu.getSlot(slot).getItem();
++            if (before[slot].isEmpty() && now != before[slot] && ItemStack.matches(now, dropped)) {
++                return slot;
++            }
++        }
++        return -1;
 +    }
 +
 +    // A death, a change of game mode or the inventory closed: the item a creative packet took out of a slot is not given back any more

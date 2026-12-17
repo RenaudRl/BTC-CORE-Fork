@@ -81,6 +81,7 @@ public final class CreativeCarry {
         this.putDown();
         this.pendingDone();
         this.throwDone();
+        this.cancelledThrowDone();
     }
 
     // ---- an item thrown before it is taken out (Q on a slot) -----------------------------------------------------------
@@ -135,6 +136,68 @@ public final class CreativeCarry {
         this.thrownStack = null;
         this.throwLevel = null;
         this.throwMode = null;
+    }
+
+    // ---- a throw that did not happen (a plugin cancelled the drop, or the limiter of drops held it back) -------------------
+
+    /** What the throw that did not happen gave back to the inventory: the slot ({@code -1}: nothing) and the item put there. */
+    public record CancelledThrow(int returnedSlot, @Nullable ItemStack returned) {
+    }
+
+    private @Nullable ItemStack cancelledSkeleton;
+    private int cancelledReturnedSlot = -1;
+    private @Nullable ItemStack cancelledReturned;
+    private int cancelledTick;
+    private @Nullable WeakReference<Object> cancelledLevel;
+    private @Nullable Object cancelledMode;
+
+    /**
+     * The throw of {@code skeleton}, an item that came without what it could not send, did not happen: a plugin cancelled the
+     * drop (Paper then put a copy of it in slot {@code returnedSlot}, as {@code returned}; -1 when nowhere), or the limiter of
+     * drops held it back. Q on a slot sends the throw first, then the slot emptied: if the item of the server the skeleton
+     * stands for comes out of a slot within {@link #PENDING_PUT_MAX_AGE_TICKS}, it stays there.
+     */
+    public void throwCancelled(final ItemStack skeleton, final int returnedSlot, final @Nullable ItemStack returned, final int tick,
+                               final Object level, final @Nullable Object mode) {
+        this.cancelledSkeleton = skeleton;
+        this.cancelledReturnedSlot = returned == null ? -1 : returnedSlot;
+        this.cancelledReturned = returned;
+        this.cancelledTick = tick;
+        this.cancelledLevel = new WeakReference<>(level);
+        this.cancelledMode = mode;
+    }
+
+    /**
+     * The throw that did not happen of a skeleton of {@code takenOut}, the item of the server a creative packet takes out of a
+     * slot, or {@code null}: no more than {@link #PENDING_PUT_MAX_AGE_TICKS} ago, in the same world and mode, and the skeleton
+     * has the keys of {@code takenOut} (L2). Done with the wait once it matches, or once it is too old.
+     */
+    public @Nullable CancelledThrow cancelledThrowBefore(final ItemStack takenOut, final int tick, final Object level, final @Nullable Object mode) {
+        final ItemStack skeleton = this.cancelledSkeleton;
+        if (skeleton == null) {
+            return null;
+        }
+        final int age = tick - this.cancelledTick;
+        if (age < 0 || age > PENDING_PUT_MAX_AGE_TICKS || this.cancelledLevel == null || this.cancelledLevel.get() != level
+            || !Objects.equals(this.cancelledMode, mode)) {
+            this.cancelledThrowDone();
+            return null;
+        }
+        if (!CreativeSlotGuard.sameButForWhatWasLeftOut(skeleton, takenOut)) {
+            return null;
+        }
+        final CancelledThrow cancelled = new CancelledThrow(this.cancelledReturnedSlot, this.cancelledReturned);
+        this.cancelledThrowDone();
+        return cancelled;
+    }
+
+    /** The throw that did not happen is settled, or will never be. */
+    public void cancelledThrowDone() {
+        this.cancelledSkeleton = null;
+        this.cancelledReturnedSlot = -1;
+        this.cancelledReturned = null;
+        this.cancelledLevel = null;
+        this.cancelledMode = null;
     }
 
     // ---- the slots shown again, one budget for the connection (L3) -------------------------------------------------------

@@ -242,6 +242,60 @@ class CreativeEchoTest {
         assertTrue(ItemStack.matches(bundle, player.in(SLOT_B)), "and is given back once");
     }
 
+    // ---- bench replay 2: Q on the heavy bundle, the drop cancelled by a plugin (a confirmation asked first) ---------------
+
+    @Test
+    void a_bundle_whose_throw_a_plugin_cancels_stays_in_its_slot_and_is_shown_there() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_B, bundle);
+        player.dropsCancelled(true);
+
+        player.atTick(1447);
+        player.sends(-1, ClientWire.receivedInCreative(sentToClient(bundle))); // the drop of the client's copy, cancelled: it goes back to the hand
+        player.sends(SLOT_B, ItemStack.EMPTY); // then the slot, emptied by the client
+
+        assertTrue(player.thrown.isEmpty(), "nothing on the ground");
+        assertTrue(ItemStack.matches(bundle, player.in(SLOT_B)), "the bundle of the server lost its 16 papers: " + player.in(SLOT_B).get(DataComponents.BUNDLE_CONTENTS));
+        assertTrue(player.in(SLOT_A).isEmpty(), "the copy of the client the cancel gave back is not a second bundle: " + player.in(SLOT_A));
+        player.endsTick();
+        assertTrue(player.sentBackFor(SLOT_B).stream().anyMatch(sent -> ItemStack.matches(bundle, sent)), "the client is shown the bundle in its slot");
+        player.closesInventory();
+        assertTrue(ItemStack.matches(bundle, player.in(SLOT_B)), "and it is still there once the inventory is closed");
+    }
+
+    @Test
+    void a_bundle_whose_throw_the_drop_limiter_holds_back_stays_in_its_slot() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_B, bundle);
+        player.dropsThrottled(true);
+
+        player.sends(-1, ClientWire.receivedInCreative(sentToClient(bundle)));
+        player.sends(SLOT_B, ItemStack.EMPTY);
+
+        assertTrue(player.thrown.isEmpty());
+        assertTrue(ItemStack.matches(bundle, player.in(SLOT_B)), "the bundle stays in its slot");
+        assertTrue(player.in(SLOT_A).isEmpty());
+    }
+
+    @Test
+    void a_cancelled_throw_waits_for_the_slot_no_longer_than_its_age() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_B, bundle);
+        player.dropsCancelled(true);
+
+        player.atTick(10);
+        player.sends(-1, ClientWire.receivedInCreative(sentToClient(bundle)));
+        player.atTick(10 + CreativeCarry.PENDING_PUT_MAX_AGE_TICKS + 1);
+        player.sends(SLOT_B, ItemStack.EMPTY);
+
+        assertTrue(player.in(SLOT_B).isEmpty(), "another move: the slot is emptied");
+        player.sends(SLOT_C, ClientWire.receivedInCreative(sentToClient(bundle)));
+        assertTrue(ItemStack.matches(bundle, player.in(SLOT_C)), "and the bundle is given back where it is put down");
+    }
+
     // ---- bench replay, a heavy paper put into the bundle by the client: the server keeps its bundle ------------------------
 
     private static final int PAPER_SLOT = 9;

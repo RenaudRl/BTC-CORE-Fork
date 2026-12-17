@@ -76,6 +76,10 @@ final class CreativeInventory {
         when(this.player.hasInfiniteMaterials()).thenReturn(true);
         when(this.player.registryAccess()).thenReturn(org.bukkit.support.RegistryHelper.registryAccess());
         doAnswer(call -> {
+            if (this.dropsCancelled) {
+                this.cancelledDrop(call.getArgument(0));
+                return null;
+            }
             this.dropped.add(call.getArgument(0));
             final ItemEntity entity = mock(ItemEntity.class);
             final java.util.concurrent.atomic.AtomicReference<ItemStack> held = new java.util.concurrent.atomic.AtomicReference<>(call.getArgument(0));
@@ -159,6 +163,37 @@ final class CreativeInventory {
             throttler.increment(); // over its threshold (a threshold of 0 means no limit)
         }
         set(ServerGamePacketListenerImpl.class, this.listener, "dropSpamThrottler", throttler);
+    }
+
+    private boolean dropsCancelled;
+
+    /**
+     * A plugin cancels the {@code PlayerDropItemEvent} of the drops from now on (a confirmation asked first). What
+     * {@code LivingEntity#drop} does then: the item goes back to the main hand (hotbar 0, menu slot 36) when it is empty, else
+     * to the first empty slot of the inventory ({@code addItem}: hotbar, then main inventory), and no entity is made.
+     */
+    void dropsCancelled(final boolean cancelled) {
+        this.dropsCancelled = cancelled;
+    }
+
+    private void cancelledDrop(final ItemStack item) {
+        final ItemStack back = item.copy(); // CraftItemStack.asNMSCopy of the item of the entity
+        if (this.in(36).isEmpty()) {
+            this.slots.put(36, back);
+            return;
+        }
+        for (int index = 37; index <= 44; index++) {
+            if (this.in(index).isEmpty()) {
+                this.slots.put(index, back);
+                return;
+            }
+        }
+        for (int index = 9; index <= 35; index++) {
+            if (this.in(index).isEmpty()) {
+                this.slots.put(index, back);
+                return;
+            }
+        }
     }
 
     private Slot slot(final int index) {
