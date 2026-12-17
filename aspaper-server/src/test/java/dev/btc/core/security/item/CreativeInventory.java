@@ -71,7 +71,10 @@ final class CreativeInventory {
         this.inWorld(this.newLevel());
         this.inMode(GameType.CREATIVE);
         when(this.player.hasInfiniteMaterials()).thenReturn(true);
-        doAnswer(call -> this.dropped.add(call.getArgument(0))).when(this.player).drop(any(ItemStack.class), anyBoolean(), any(Prediction.class));
+        doAnswer(call -> {
+            this.dropped.add(call.getArgument(0));
+            return null;
+        }).when(this.player).drop(any(ItemStack.class), anyBoolean(), any(Prediction.class));
         when(menu.getSlot(anyInt())).thenAnswer(call -> this.slot(call.getArgument(0)));
         when(menu.getBukkitView()).thenReturn(mock(CraftInventoryView.class));
         when(craftServer.getPluginManager()).thenReturn(this.plugins);
@@ -117,7 +120,11 @@ final class CreativeInventory {
 
     /** Drops are refused by the spam limiter from now on. */
     void dropsThrottled(final boolean throttled) throws ReflectiveOperationException {
-        set(ServerGamePacketListenerImpl.class, this.listener, "dropSpamThrottler", new TickThrottler(20, throttled ? 0 : 1480));
+        final TickThrottler throttler = new TickThrottler(20, throttled ? 1 : 1480);
+        if (throttled) {
+            throttler.increment(); // over its threshold (a threshold of 0 means no limit)
+        }
+        set(ServerGamePacketListenerImpl.class, this.listener, "dropSpamThrottler", throttler);
     }
 
     private Slot slot(final int index) {

@@ -2,6 +2,7 @@ package dev.btc.core.security.item;
 
 import static dev.btc.core.security.item.CreativeEchoTest.sentToClient;
 import static dev.btc.core.security.item.CreativeEchoTest.serverBundle;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -102,5 +103,32 @@ class CreativeCarryTest {
         this.player.closesInventory();
         this.putDownInB();
         assertFalse(this.givenBackInB());
+    }
+
+    // ---- L1: the memory is let go once the item is put down, not before --------------------------------------------
+
+    @Test
+    void a_put_down_refused_by_a_plugin_keeps_the_item_for_the_next_one() {
+        this.player.denyNextEvent();
+        this.putDownInB();
+        assertTrue(this.player.in(SLOT_B).isEmpty(), "the plugin refused it");
+
+        this.putDownInB();
+
+        assertTrue(this.givenBackInB(), "the bundle was let go before it was put down");
+    }
+
+    @Test
+    void a_drop_held_back_by_the_spam_limiter_keeps_the_item_for_the_next_one() throws ReflectiveOperationException {
+        final ItemStack skeleton = ClientWire.receivedInCreative(sentToClient(this.bundle));
+        this.player.dropsThrottled(true);
+        this.player.sends(-1, skeleton);
+        assertTrue(this.player.dropped.isEmpty(), "the limiter held it back");
+
+        this.player.dropsThrottled(false);
+        this.player.sends(-1, ClientWire.receivedInCreative(sentToClient(this.bundle)));
+
+        assertEquals(1, this.player.dropped.size());
+        assertTrue(ItemStack.matches(this.bundle, this.player.dropped.getFirst()), "the bundle was let go before it was dropped");
     }
 }
