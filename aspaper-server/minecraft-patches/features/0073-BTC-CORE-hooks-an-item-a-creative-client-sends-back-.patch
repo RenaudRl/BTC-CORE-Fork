@@ -159,21 +159,21 @@ index bca3065048bab5a6a6400f6391c0076b15771787..85b5957c6dbed61788d28a336669a783
          return new DataComponentPatch.Builder();
      }
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index db3e2ef4f5b2c889140ec3871fd0973ee41bdd9c..62d741ce24c10f18945c6eef113499df912e76d7 100644
+index db3e2ef4f5b2c889140ec3871fd0973ee41bdd9c..647f8a210685041f521beaf105d02815c8949f1d 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -2441,6 +2441,9 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
      }
      public org.bukkit.event.player.@Nullable PlayerGameModeChangeEvent setGameMode(final GameType mode, org.bukkit.event.player.PlayerGameModeChangeEvent.Cause cause, net.kyori.adventure.text.@Nullable Component message) {
          boolean wasSpectator = this.isSpectator();
-+        // BTCCore - 7.12 Q1C: out of creative and back, an item taken before is not given back; rescued in the inventory of this mode, before
-+        // the event, whose listeners may swap the inventory for the one of the new mode
++        // BTCCore - 7.12 Q1C: out of creative and back, an item taken before is not given back; rescued to the quarantine only (never a slot of
++        // the inventory of another mode), before the event, whose listeners may swap the inventory
 +        if (this.connection != null && this.gameMode.getGameModeForPlayer() != mode) this.connection.forgetCreativeCarry(dev.btc.core.security.item.CreativeCarry.Release.MODE_CHANGED);
          org.bukkit.event.player.PlayerGameModeChangeEvent event = this.gameMode.changeGameModeForPlayer(mode, cause, message);
          if (event == null) return null;
          if (event.isCancelled()) return event; // need to return the event for the cancel message
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..40a68e655e68f5eff3caff1e8fca32320d2613e1 100644
+index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..42dfc05a67a597be8ad9a0a0deb61f66328fc5f7 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -274,6 +274,9 @@ public class ServerGamePacketListenerImpl
@@ -222,7 +222,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..40a68e655e68f5eff3caff1e8fca3232
          // BTC-CORE start - Sentinel integrity seam
          if (reason == org.bukkit.event.inventory.InventoryCloseEvent.Reason.PLAYER) { // the client's own close: the id it names and the one closed below
              dev.btc.core.integrity.SentinelHooks.containerClose(this.player.getUUID(), packet.getContainerId(), this.player.containerMenu.containerId);
-@@ -3655,8 +3666,72 @@ public class ServerGamePacketListenerImpl
+@@ -3655,8 +3666,74 @@ public class ServerGamePacketListenerImpl
              }
  
              boolean validSlot = packet.slotNum() >= 1 && packet.slotNum() <= 45;
@@ -267,6 +267,8 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..40a68e655e68f5eff3caff1e8fca3232
 +                    // the copy of the client the cancel put back stands for this item: moved, not copied. Where it was seen to fall, else the
 +                    // exact skeleton in any slot; Paper sends that slot itself (CraftInventoryPlayer#setItem), not through the remote slots,
 +                    // so the client is shown it emptied explicitly.
++                    // Accepted: the client may still echo its own emptied vanilla bundle into a free slot afterwards; nothing of value is lost
++                    // or copied, a creative client may make an empty bundle anyway.
 +                    int back = cancelled.returnedSlot();
 +                    if (back < 1 || back > 45 || back == packet.slotNum() || this.player.inventoryMenu.getSlot(back).getItem() != cancelled.returned()) {
 +                        back = -1;
@@ -296,7 +298,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..40a68e655e68f5eff3caff1e8fca3232
              if (sanitizedItem != itemStack) {
                  long now = Util.getMillis();
                  if (now - this.lastClampedCreativeStackWarning >= 1000L) { // rate limit: a client can send this every tick
-@@ -3705,33 +3780,313 @@ public class ServerGamePacketListenerImpl
+@@ -3705,33 +3782,316 @@ public class ServerGamePacketListenerImpl
              }
              // CraftBukkit end
              if (validSlot && validData) {
@@ -520,8 +522,11 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..40a68e655e68f5eff3caff1e8fca3232
 +                return true; // already in a slot or the cursor (the very object): nothing to give back
 +            }
 +        }
++        // out of creative (a change of mode, a death, another world or mode) never into a slot: the inventory is, or is about to be, the one of
++        // survival or one a plugin swaps in; to the quarantine only
 +        boolean sameInventory = why != dev.btc.core.security.item.CreativeCarry.Release.DIED
-+            && why != dev.btc.core.security.item.CreativeCarry.Release.CONTEXT_CHANGED && !this.player.isDeadOrDying();
++            && why != dev.btc.core.security.item.CreativeCarry.Release.CONTEXT_CHANGED
++            && why != dev.btc.core.security.item.CreativeCarry.Release.MODE_CHANGED && !this.player.isDeadOrDying();
 +        int free = sameInventory ? this.creativeFreeSlot() : -1;
 +        String itemId = item.typeHolder().getRegisteredName();
 +        if (free >= 0) {

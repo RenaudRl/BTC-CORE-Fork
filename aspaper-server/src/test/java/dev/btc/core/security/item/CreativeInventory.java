@@ -124,6 +124,12 @@ final class CreativeInventory {
         when(this.player.gameMode()).thenReturn(mode);
     }
 
+    /** What ServerPlayer#setGameMode does for the memory: let go before the event, then the new mode. */
+    void changesMode(final GameType mode) {
+        this.listener.forgetCreativeCarry(CreativeCarry.Release.MODE_CHANGED);
+        this.inMode(mode);
+    }
+
     /** The tick count of the connection. */
     void atTick(final int tick) throws ReflectiveOperationException {
         this.tick = tick;

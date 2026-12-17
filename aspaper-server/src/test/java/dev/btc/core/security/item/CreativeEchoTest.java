@@ -469,6 +469,32 @@ class CreativeEchoTest {
     }
 
     @Test
+    void the_heavy_bundle_on_the_cursor_goes_to_the_quarantine_and_not_into_the_inventory_of_survival() throws Exception {
+        final String marker = "c" + Long.toString(System.nanoTime(), 36);
+        final ItemStack bundle = serverBundle(marker);
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_A, bundle);
+
+        player.sends(SLOT_A, ItemStack.EMPTY); // taken up on the cursor: in memory, free slots everywhere
+        player.changesMode(net.minecraft.world.level.GameType.SURVIVAL);
+        player.endsTick();
+
+        assertEquals(0, player.count(bundle), "an item of creative is not put in the inventory of survival: " + player.slots);
+        assertEquals(1, quarantinedWith(marker), "it goes to the quarantine");
+        String written = null;
+        try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.list(ItemQuarantine.directory())) {
+            for (final java.nio.file.Path file : files.filter(f -> f.getFileName().toString().endsWith("item-minecraft_bundle.snbt")).toList()) {
+                final String text = java.nio.file.Files.readString(file);
+                if (text.contains(marker)) {
+                    written = text;
+                }
+            }
+        }
+        assertTrue(written != null);
+        assertEquals(16, written.split("minecraft:paper", -1).length - 1, "with its 16 papers");
+    }
+
+    @Test
     void an_item_taken_up_and_not_put_down_is_put_back_in_the_inventory_after_its_age() throws ReflectiveOperationException {
         final ItemStack bundle = serverBundle("x");
         final CreativeInventory player = new CreativeInventory();
