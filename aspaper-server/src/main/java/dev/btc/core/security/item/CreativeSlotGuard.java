@@ -4,6 +4,7 @@ import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.world.item.ItemStack;
 import org.jspecify.annotations.Nullable;
@@ -39,8 +40,8 @@ public final class CreativeSlotGuard {
      * {@code carried}: the last item a creative packet took out of a slot of this player, {@code null} when none is waiting.
      */
     public static Outcome decide(final ItemStack sent, final ItemStack held, final @Nullable ItemStack carried) {
-        if (!sent.wereComponentsSanitizedDuringDecode()) {
-            return Outcome.SENT;
+        if (sent.componentsStrippedDuringDecode().isEmpty()) {
+            return Outcome.SENT; // nothing left out (a value changed inside a component does not make the item the one of the server)
         }
         if (sameButForWhatWasLeftOut(sent, held)) {
             return Outcome.KEEP;
@@ -52,15 +53,26 @@ public final class CreativeSlotGuard {
     }
 
     /**
-     * Whether {@code sent} is {@code held} but for the components left out at the decode: same item, same count, and each
-     * component that came (and each one removed) as {@code held} has it. What was left out is not compared: it never arrived.
+     * Whether {@code sent} is {@code held} but for the components left out at the decode: same item, same count, the keys of
+     * {@code held} are exactly the keys that came and the keys left out, and each component that came (and each one removed) is
+     * as {@code held} has it. What was left out is not compared: it never arrived. Nothing left out: not the same.
      */
     public static boolean sameButForWhatWasLeftOut(final ItemStack sent, final ItemStack held) {
-        if (sent.isEmpty() || held.isEmpty() || !ItemStack.isSameItem(sent, held) || sent.getCount() != held.getCount()) {
+        final Set<DataComponentType<?>> leftOut = sent.componentsStrippedDuringDecode();
+        if (leftOut.isEmpty() || sent.isEmpty() || held.isEmpty() || !ItemStack.isSameItem(sent, held) || sent.getCount() != held.getCount()) {
             return false;
         }
+        final Reference2ObjectMap<DataComponentType<?>, Object> sentPatch = sent.getComponentsPatch().map;
         final Reference2ObjectMap<DataComponentType<?>, Object> heldPatch = held.getComponentsPatch().map;
-        for (final Map.Entry<DataComponentType<?>, Object> component : Reference2ObjectMaps.fastIterable(sent.getComponentsPatch().map)) {
+        if (heldPatch.size() != sentPatch.size() + leftOut.size()) {
+            return false;
+        }
+        for (final DataComponentType<?> type : leftOut) {
+            if (sentPatch.containsKey(type) || !heldPatch.containsKey(type)) {
+                return false;
+            }
+        }
+        for (final Map.Entry<DataComponentType<?>, Object> component : Reference2ObjectMaps.fastIterable(sentPatch)) {
             if (!Objects.equals(heldPatch.get(component.getKey()), component.getValue())) {
                 return false;
             }

@@ -105,6 +105,36 @@ class CreativeCarryTest {
         assertFalse(this.givenBackInB());
     }
 
+    // ---- L2: the keys of the item of the server are the keys that came and the keys left out, no others -------------
+
+    /** The bundle of the server without its name: the components that came are a part of those of the server. */
+    private ItemStack skeletonWithoutTheName() {
+        final ItemStack nameless = this.bundle.copy();
+        nameless.remove(DataComponents.CUSTOM_NAME);
+        return ClientWire.receivedInCreative(nameless);
+    }
+
+    @Test
+    void a_skeleton_with_another_set_of_keys_does_not_claim_the_item_taken_up() {
+        final ItemStack skeleton = this.skeletonWithoutTheName();
+        assertFalse(skeleton.has(DataComponents.CUSTOM_NAME));
+
+        this.player.sends(SLOT_B, skeleton);
+
+        assertFalse(this.givenBackInB(), "custom_name neither came nor was left out: another item");
+        assertTrue(this.player.in(SLOT_B).get(DataComponents.BUNDLE_CONTENTS).isEmpty());
+    }
+
+    @Test
+    void a_skeleton_with_another_set_of_keys_is_not_taken_for_the_item_of_its_slot() {
+        this.player.put(SLOT_B, this.bundle);
+
+        this.player.sends(SLOT_B, this.skeletonWithoutTheName());
+
+        assertTrue(ItemStack.matches(this.bundle, this.player.in(SLOT_B)), "the server keeps its item");
+        assertEquals(1, this.player.sentBackFor(SLOT_B).size(), "and shows it again: it is not what the client holds");
+    }
+
     // ---- L1: the memory is let go once the item is put down, not before --------------------------------------------
 
     @Test

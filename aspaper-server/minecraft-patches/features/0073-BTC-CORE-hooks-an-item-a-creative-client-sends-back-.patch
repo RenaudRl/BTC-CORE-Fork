@@ -6,6 +6,96 @@ Subject: [PATCH] BTC-CORE hooks: an item a creative client sends back without
  (7.12 Q1C)
 
 
+diff --git a/net/minecraft/core/component/DataComponentPatch.java b/net/minecraft/core/component/DataComponentPatch.java
+index bca3065048bab5a6a6400f6391c0076b15771787..a6a61008b77aefa457ff1b8ede352ec8d5f7a6bc 100644
+--- a/net/minecraft/core/component/DataComponentPatch.java
++++ b/net/minecraft/core/component/DataComponentPatch.java
+@@ -116,6 +116,7 @@ public final class DataComponentPatch {
+                 Reference2ObjectMap<DataComponentType<?>, Object> map = new Reference2ObjectArrayMap<>(Math.min(expectedSize, 65536));
+                 Set<DataComponentType<?>> seenTypes = Sets.newIdentityHashSet();
+                 boolean sanitizedDuringDecode = false;
++                Set<DataComponentType<?>> stripped = Sets.newIdentityHashSet(); // BTCCore - 7.12 Q1C: the types left out
+                 long carrierBytes = 0L; // BTCCore - bytes of the carriers kept so far in this item
+                 long itemBytes = 0L; // BTCCore - 7.12: bytes of all the components kept so far in this item
+ 
+@@ -134,6 +135,7 @@ public final class DataComponentPatch {
+                             input.skipBytes(size);
+                             warnOversized(type, "untrusted network decode", "encoded byte count " + size);
+                             sanitizedDuringDecode = true;
++                            stripped.add(type); // BTCCore - 7.12 Q1C
+                             continue;
+                         }
+                         // BTCCore start - 7.12: all the components of one item together weigh at most untrusted-max-item-bytes; a few items of
+@@ -143,6 +145,7 @@ public final class DataComponentPatch {
+                             input.skipBytes(size);
+                             warnOversized(type, "untrusted network decode", "the components of the item together are over " + itemLimit + " bytes (this one: " + size + " bytes, " + itemBytes + " already kept)");
+                             sanitizedDuringDecode = true;
++                            stripped.add(type); // BTCCore - 7.12 Q1C
+                             continue;
+                         }
+                         // BTCCore end - 7.12
+@@ -153,6 +156,7 @@ public final class DataComponentPatch {
+                                 input.skipBytes(size);
+                                 warnOversized(type, "untrusted network decode", "the carriers of the item together are over " + carrierLimit + " bytes (this one: " + size + " bytes, " + carrierBytes + " already kept)");
+                                 sanitizedDuringDecode = true;
++                                stripped.add(type); // BTCCore - 7.12 Q1C
+                                 continue;
+                             }
+                             carrierBytes += size;
+@@ -183,8 +187,15 @@ public final class DataComponentPatch {
+                 DataComponentPatch sanitized = decoded.sanitizeOversized(
+                     countingOps, delimited ? "untrusted network decode" : "network decode", true, false // BTCCore - decoding on the server is reading what a client sent: measured even with enabled: false
+                 );
++                if (sanitized != decoded) {
++                    for (DataComponentType<?> type : decoded.map.keySet()) {
++                        if (!sanitized.map.containsKey(type)) {
++                            stripped.add(type); // BTCCore - 7.12 Q1C: removed by its budget
++                        }
++                    }
++                }
+                 return sanitizedDuringDecode || sanitized != decoded || sanitationRevision != dev.btc.core.security.item.UnsafeEquipment.sanitationRevision()
+-                    ? sanitized.markSanitizedDuringDecode() : sanitized;
++                    ? sanitized.markSanitizedDuringDecode(stripped) : sanitized;
+             }
+ 
+             @Override
+@@ -586,24 +597,32 @@ public final class DataComponentPatch {
+     // Scissors end - eliminate oversized item components at every serialization boundary
+ 
+     private final boolean sanitizedDuringDecode;
++    private final Set<DataComponentType<?>> strippedDuringDecode; // BTCCore - 7.12 Q1C: the types left out at the decode, the value of none of them arrived
+ 
+     DataComponentPatch(final Reference2ObjectMap<DataComponentType<?>, Object> map) {
+-        this(map, false);
++        this(map, false, Set.of());
+     }
+ 
+-    private DataComponentPatch(final Reference2ObjectMap<DataComponentType<?>, Object> map, final boolean sanitizedDuringDecode) {
++    private DataComponentPatch(final Reference2ObjectMap<DataComponentType<?>, Object> map, final boolean sanitizedDuringDecode, final Set<DataComponentType<?>> strippedDuringDecode) {
+         this.map = map;
+         this.sanitizedDuringDecode = sanitizedDuringDecode;
++        this.strippedDuringDecode = strippedDuringDecode;
+     }
+ 
+-    private DataComponentPatch markSanitizedDuringDecode() {
+-        return this.sanitizedDuringDecode ? this : new DataComponentPatch(this.map, true);
++    private DataComponentPatch markSanitizedDuringDecode(final Set<DataComponentType<?>> stripped) {
++        return this.sanitizedDuringDecode && this.strippedDuringDecode.equals(stripped) ? this : new DataComponentPatch(this.map, true, Set.copyOf(stripped));
+     }
+ 
+     public boolean wasSanitizedDuringDecode() {
+         return this.sanitizedDuringDecode;
+     }
+ 
++    // BTCCore - 7.12 Q1C: the component types a client sent and the decode left out (over the bytes a client may send, or over a budget); empty when
++    // only a value inside a component was changed (the item sanitation of UnsafeEquipment, a nested item)
++    public Set<DataComponentType<?>> strippedDuringDecode() {
++        return this.strippedDuringDecode;
++    }
++
+     public static DataComponentPatch.Builder builder() {
+         return new DataComponentPatch.Builder();
+     }
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
 index db3e2ef4f5b2c889140ec3871fd0973ee41bdd9c..b58c3f3249118f600965f6d54a11d4b537279203 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
@@ -142,3 +232,35 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..37d0ae98c4ddee77901ef698991f21f4
      @Override
      public void handleSignUpdate(final ServerboundSignUpdatePacket packet) {
          // Paper start - limit client sign length
+diff --git a/net/minecraft/world/item/ItemStack.java b/net/minecraft/world/item/ItemStack.java
+index 192772916dad2c11e62089877f0b7e3948aab919..877903c0d1e5ece3ddc5e3d20e1618f849057678 100644
+--- a/net/minecraft/world/item/ItemStack.java
++++ b/net/minecraft/world/item/ItemStack.java
+@@ -167,6 +167,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+     private @Nullable Holder<Item> item;
+     private PatchedDataComponentMap components;
+     private boolean componentsSanitizedDuringDecode; // BTCCore - Scissors-ASP 3090705722: the creative handler corrects the client when a component was stripped
++    private java.util.Set<net.minecraft.core.component.DataComponentType<?>> componentsStrippedDuringDecode = java.util.Set.of(); // BTCCore - 7.12 Q1C
+ 
+     public static DataResult<ItemStack> validateStrict(final ItemStack itemStack) {
+         DataResult<?> result = validateComponents(itemStack.getComponents());
+@@ -288,6 +289,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+     public ItemStack(final Holder<Item> item, final int count, final DataComponentPatch components) {
+         this(item, count, PatchedDataComponentMap.fromPatch(item.components(), components));
+         this.componentsSanitizedDuringDecode = components.wasSanitizedDuringDecode(); // BTCCore - Scissors-ASP 3090705722
++        this.componentsStrippedDuringDecode = components.strippedDuringDecode(); // BTCCore - 7.12 Q1C
+     }
+ 
+     private ItemStack(final Holder<Item> item, final int count, final PatchedDataComponentMap components) {
+@@ -306,6 +308,11 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+         return this.componentsSanitizedDuringDecode;
+     }
+ 
++    // BTCCore - 7.12 Q1C: the component types the decode left out of what a client sent (none of their values arrived)
++    public java.util.Set<net.minecraft.core.component.DataComponentType<?>> componentsStrippedDuringDecode() {
++        return this.componentsStrippedDuringDecode;
++    }
++
+     private static DataResult<?> validateComponents(final DataComponentMap components) {
+         if (components.has(DataComponents.MAX_DAMAGE) && components.getOrDefault(DataComponents.MAX_STACK_SIZE, 1) > 1) {
+             return DataResult.error(() -> "Item cannot be both damageable and stackable");
