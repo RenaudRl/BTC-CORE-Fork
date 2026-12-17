@@ -105,6 +105,11 @@ public final class ItemQuarantine {
         return Math.max(0L, (long) dev.btc.core.config.BTCCoreConfig.itemComponentsQuarantineMaxMib) * 1024L * 1024L;
     }
 
+    /** The bytes counted as written since the start (7.12 Q1C). */
+    public static long writtenBytes() {
+        return WRITTEN_BYTES.get();
+    }
+
     /** Whether the directory has room left for a whole item (7.12 Q1C); the files of the carriers count too. */
     public static boolean hasRoom() {
         return EXISTING_BYTES.get() + WRITTEN_BYTES.get() < maxBytes();
@@ -149,27 +154,43 @@ public final class ItemQuarantine {
             LOGGER.warn("Item quarantine: the removed {} could not be written as SNBT", component, failure);
             return false;
         }
-        if (wholeItem && EXISTING_BYTES.get() + WRITTEN_BYTES.get() + text.length() > maxBytes()) {
+        // 7.12 Q1C: the bytes written (UTF-8), encoded once, reserved before the write and given back if it fails; a whole item only
+        // within the size of the directory, the reservation compared and set so two threads cannot both take the last room
+        final byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        if (!reserve(bytes.length, wholeItem)) {
             PENDING.decrementAndGet();
             WRITTEN.invalidate(removed);
             return false;
         }
-        WRITTEN_BYTES.addAndGet(text.length());
         final String name = STAMP.format(Instant.now()) + "-" + SEQUENCE.incrementAndGet() + "-" + fileSafe(component) + ".snbt";
         WRITER.execute(() -> {
             try {
                 final Path directory = directory();
                 Files.createDirectories(directory);
                 final Path file = directory.resolve(name);
-                Files.writeString(file, text, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                Files.write(file, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
                 LOGGER.warn("Item quarantine: the removed {} is written to {}", component, file);
             } catch (final IOException failure) {
+                WRITTEN_BYTES.addAndGet(-bytes.length); // not written: the room is given back
                 LOGGER.error("Item quarantine: could not write {}", name, failure);
             } finally {
                 PENDING.decrementAndGet();
             }
         });
         return true;
+    }
+
+    // Reserves {@code bytes} in the count of the directory; {@code bounded}: only if they fit in quarantine-max-mib
+    private static boolean reserve(final long bytes, final boolean bounded) {
+        while (true) {
+            final long written = WRITTEN_BYTES.get();
+            if (bounded && EXISTING_BYTES.get() + written + bytes > maxBytes()) {
+                return false;
+            }
+            if (WRITTEN_BYTES.compareAndSet(written, written + bytes)) {
+                return true;
+            }
+        }
     }
 
     /** Waits until every file asked for so far is written; {@code false} after {@code millis}. */
