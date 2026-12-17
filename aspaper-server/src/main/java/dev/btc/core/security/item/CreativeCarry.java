@@ -28,13 +28,6 @@ public final class CreativeCarry {
      */
     public static final int PENDING_PUT_MAX_AGE_TICKS = 1;
 
-    /**
-     * A slot the server keeps against an item that lost a component is shown again to the client at most once in this many
-     * ticks (1 s): a packet of a few bytes (a component the persistent codec refuses) would otherwise get the item of the
-     * slot, up to the bound going out (about 769 KiB for a bundle of 256 000 nodes), sent again at every packet.
-     */
-    public static final int RESEND_INTERVAL_TICKS = 20;
-
     private @Nullable ItemStack taken;
     private int takenFrom = -1;
     private int takenTick;
@@ -144,26 +137,80 @@ public final class CreativeCarry {
         this.throwMode = null;
     }
 
-    // ---- a slot shown again (L3) -----------------------------------------------------------------------------------
+    // ---- the slots shown again, one budget for the connection (L3) -------------------------------------------------------
 
-    private static final int NEVER = Integer.MIN_VALUE;
-    private int @Nullable [] lastResend;
+    /**
+     * The bytes a second, and at most in the bucket, of the creative slots the server shows again of itself:
+     * {@code security.item-components.creative-resend-bytes-per-second}. A packet of a few bytes could get a bundle of 769 KiB
+     * sent back, on every slot, and a move down and up every tick: one budget per connection bounds them all together.
+     */
+    public static int resendBytesPerSecond() {
+        return dev.btc.core.config.BTCCoreConfig.itemComponentsCreativeResendBytesPerSecond;
+    }
 
-    /** Whether slot {@code slot} (0 to 45) may be shown again at {@code tick}; counts it as shown when it may. */
-    public boolean mayResend(final int slot, final int tick) {
-        if (slot < 0 || slot > 45) {
-            return true;
+    private long resendTokens;
+    private int resendRefillTick;
+    private boolean resendStarted;
+    private long resendSlots; // bit n: slot n waits to be shown again
+    private boolean pendingShown; // the slot the put down waits in was shown to the client since
+
+    /** Slot {@code slot} (0 to 45) is to be shown again to the client, as the server holds it then, when the budget allows. */
+    public void markResend(final int slot) {
+        if (slot >= 0 && slot <= 45) {
+            this.resendSlots |= 1L << slot;
         }
-        if (this.lastResend == null) {
-            this.lastResend = new int[46];
-            java.util.Arrays.fill(this.lastResend, NEVER);
+    }
+
+    /** Slot {@code slot} need not be shown again: the client already shows what the server holds there. */
+    public void cancelResend(final int slot) {
+        if (slot >= 0 && slot <= 45) {
+            this.resendSlots &= ~(1L << slot);
         }
-        final int last = this.lastResend[slot];
-        if (last != NEVER && tick - last >= 0 && tick - last < RESEND_INTERVAL_TICKS) {
-            return false;
+    }
+
+    /**
+     * The next slot waiting to be shown again at {@code tick}, or -1. The slot of a put down still waiting for the item of the
+     * server to come out is not shown yet: the take out may make it needless, and the client would see a state about to change.
+     */
+    public int nextResend(final int tick) {
+        long slots = this.resendSlots;
+        if (this.pendingSkeleton != null && this.pendingSlot >= 0 && this.pendingSlot <= 45) {
+            final int age = tick - this.pendingTick;
+            if (age >= 0 && age <= PENDING_PUT_MAX_AGE_TICKS) {
+                slots &= ~(1L << this.pendingSlot);
+            }
         }
-        this.lastResend[slot] = tick;
-        return true;
+        return slots == 0L ? -1 : Long.numberOfTrailingZeros(slots);
+    }
+
+    /**
+     * Whether something may be sent at {@code tick}: the bucket refills by the budget of a second over 20 ticks, up to the
+     * budget of a second, and is open while it is not empty (a last item may take it below zero; it is paid back first).
+     */
+    public boolean mayResend(final int tick) {
+        final long perSecond = resendBytesPerSecond();
+        if (!this.resendStarted) {
+            this.resendStarted = true;
+            this.resendTokens = perSecond;
+        } else if (tick > this.resendRefillTick) {
+            this.resendTokens = Math.min(perSecond, this.resendTokens + (tick - this.resendRefillTick) * perSecond / 20);
+        }
+        this.resendRefillTick = Math.max(this.resendRefillTick, tick);
+        return this.resendTokens > 0;
+    }
+
+    /** Slot {@code slot} was shown again, {@code bytes} long. */
+    public void resent(final int slot, final int bytes) {
+        this.resendTokens -= Math.max(0, bytes);
+        this.cancelResend(slot);
+        if (slot == this.pendingSlot) {
+            this.pendingShown = true;
+        }
+    }
+
+    /** Whether the slot the put down waits in was shown to the client since the skeleton came (then the client sees the skeleton or the kept item there). */
+    public boolean pendingShown() {
+        return this.pendingShown;
     }
 
     // ---- an item put down before it is taken out (M2) ------------------------------------------------------------
@@ -183,6 +230,7 @@ public final class CreativeCarry {
     public void waitForTakeOut(final int slot, final ItemStack skeleton, final ItemStack placed, final boolean placedIsTheServers,
                                final int tick, final Object level, final @Nullable Object mode) {
         this.pendingSlot = slot;
+        this.pendingShown = false;
         this.pendingSkeleton = skeleton;
         this.pendingPlaced = placed;
         this.pendingPlacedIsTheServers = placedIsTheServers;
@@ -226,6 +274,7 @@ public final class CreativeCarry {
     /** The put down is done, or will never be. */
     public void pendingDone() {
         this.pendingSlot = -1;
+        this.pendingShown = false;
         this.pendingSkeleton = null;
         this.pendingPlaced = null;
         this.pendingPlacedIsTheServers = false;

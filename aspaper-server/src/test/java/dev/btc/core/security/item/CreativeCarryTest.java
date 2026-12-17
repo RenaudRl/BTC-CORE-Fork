@@ -126,12 +126,17 @@ class CreativeCarryTest {
     }
 
     @Test
-    void a_skeleton_with_another_set_of_keys_is_not_taken_for_the_item_of_its_slot() {
+    void a_skeleton_with_another_set_of_keys_is_not_taken_for_the_item_of_its_slot() throws ReflectiveOperationException {
         this.player.put(SLOT_B, this.bundle);
 
         this.player.sends(SLOT_B, this.skeletonWithoutTheName());
 
         assertTrue(ItemStack.matches(this.bundle, this.player.in(SLOT_B)), "the server keeps its item");
+        for (int tick = 0; tick <= CreativeCarry.PENDING_PUT_MAX_AGE_TICKS; tick++) {
+            this.player.endsTick(); // a take out of the item of the server from another slot may still come: not shown yet
+            assertEquals(0, this.player.sentBackFor(SLOT_B).size(), "not shown while a take out may still come");
+        }
+        this.player.endsTick(); // no item of the server came out of another slot: shown again, within the budget
         assertEquals(1, this.player.sentBackFor(SLOT_B).size(), "and shows it again: it is not what the client holds");
     }
 

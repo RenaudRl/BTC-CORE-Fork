@@ -297,25 +297,71 @@ class CreativeEchoTest {
         return ClientWire.receivedInCreative(Items.STONE, List.of(new TypedDataComponent<>(DataComponents.MAX_STACK_SIZE, 500)));
     }
 
+    /**
+     * What 40 ticks (2 s) of the budget of the slots shown again allow with the default of 1 MiB a second, the bucket full at the
+     * start: 1 MiB, then 2 MiB more, and the last bundle of 769 025 bytes that starts while some is left.
+     */
+    private static final int HEAVY_RESENDS_IN_TWO_SECONDS = (1_048_576 + 2 * 1_048_576) / 769_025 + 1;
+
+    private static int bundlesIn(final List<ItemStack> sent) {
+        int bundles = 0;
+        for (final ItemStack item : sent) {
+            if (item.is(Items.BUNDLE) && !item.get(DataComponents.BUNDLE_CONTENTS).isEmpty()) {
+                bundles++;
+            }
+        }
+        return bundles;
+    }
+
     @Test
-    void a_tiny_packet_gets_the_bundle_of_its_slot_sent_again_at_most_once_a_second() throws ReflectiveOperationException {
+    void packets_of_a_few_bytes_on_every_slot_get_a_bounded_volume_sent_back() throws ReflectiveOperationException {
         final ItemStack bundle = serverBundle("x");
         final CreativeInventory player = new CreativeInventory();
-        player.put(SLOT_A, bundle);
+        for (int slot = 1; slot <= 45; slot++) {
+            player.put(slot, bundle);
+        }
         final ItemStack tiny = tinyStrippedStone();
         assertTrue(tiny.componentsStrippedDuringDecode().contains(DataComponents.MAX_STACK_SIZE), "left out at the decode");
 
         player.atTick(100);
-        player.sends(SLOT_A, tiny);
-        player.sends(SLOT_A, tiny);
-        player.atTick(100 + CreativeCarry.RESEND_INTERVAL_TICKS - 1);
-        player.sends(SLOT_A, tiny);
+        for (int tick = 0; tick < 40; tick++) {
+            for (int slot = 1; slot <= 45; slot++) {
+                player.sends(slot, tiny);
+            }
+            player.endsTick();
+        }
 
-        assertEquals(1, player.sentBackFor(SLOT_A).size(), "the bundle of 769 KiB sent again for each packet of a few bytes");
-        player.atTick(100 + CreativeCarry.RESEND_INTERVAL_TICKS);
-        player.sends(SLOT_A, tiny);
-        assertEquals(2, player.sentBackFor(SLOT_A).size());
-        assertTrue(ItemStack.matches(bundle, player.in(SLOT_A)), "the server keeps its bundle");
+        final int heavy = bundlesIn(player.sentBackAll());
+        assertTrue(heavy <= HEAVY_RESENDS_IN_TWO_SECONDS, heavy + " bundles of 769 KiB sent back in 2 s for packets of a few bytes");
+        for (int slot = 1; slot <= 45; slot++) {
+            assertTrue(ItemStack.matches(bundle, player.in(slot)), "the server keeps the bundle of slot " + slot);
+        }
+    }
+
+    @Test
+    void a_bundle_moved_down_and_up_for_40_ticks_gets_a_bounded_volume_sent_back_and_is_not_lost() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_A, bundle);
+        final ItemStack skeleton = ClientWire.receivedInCreative(sentToClient(bundle));
+
+        player.atTick(100);
+        for (int tick = 0; tick < 40; tick++) {
+            if (tick % 2 == 0) { // down, 36 to 9: put down before taken out (M2)
+                player.sends(INVENTORY_SLOT, skeleton);
+                player.sends(SLOT_A, ItemStack.EMPTY);
+            } else { // up, 9 to 36: taken out before put down
+                player.sends(INVENTORY_SLOT, ItemStack.EMPTY);
+                player.sends(SLOT_A, skeleton);
+            }
+            player.endsTick();
+        }
+
+        final int heavy = bundlesIn(player.sentBackAll());
+        assertTrue(heavy <= HEAVY_RESENDS_IN_TWO_SECONDS, heavy + " bundles of 769 KiB sent back in 2 s for a bundle moved back and forth");
+        assertTrue(ItemStack.matches(bundle, player.in(SLOT_A)), "the bundle ends where it was put: " + player.in(SLOT_A).get(DataComponents.BUNDLE_CONTENTS));
+        assertTrue(player.in(INVENTORY_SLOT).isEmpty(), "and only there");
+        assertTrue(player.thrown.isEmpty());
     }
 
     @Test

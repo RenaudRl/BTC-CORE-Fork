@@ -109,7 +109,7 @@ index db3e2ef4f5b2c889140ec3871fd0973ee41bdd9c..b58c3f3249118f600965f6d54a11d4b5
          if (mode == GameType.SPECTATOR) {
              this.removeEntitiesOnShoulder();
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..bdb9fb52ecab3bd8180c2342e4f0c314893e661b 100644
+index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..ff075e2a68ab75b9c753d61927e9f4522e5952dd 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -274,6 +274,8 @@ public class ServerGamePacketListenerImpl
@@ -121,7 +121,15 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..bdb9fb52ecab3bd8180c2342e4f0c314
      private long lastNestedCommandSuggestionWarning; // BTCCore - Scissors-ASP patch 0001: rate-limit the log of a dropped completion request
      private int tickCount;
      private int ackBlockChangesUpTo = -1;
-@@ -3152,6 +3154,7 @@ public class ServerGamePacketListenerImpl
+@@ -388,6 +390,7 @@ public class ServerGamePacketListenerImpl
+                 this.disconnect(Component.translatable("multiplayer.disconnect.idling"), org.bukkit.event.player.PlayerKickEvent.Cause.IDLING); // Paper - kick event cause
+             }
+         }
++        this.flushCreativeResends(); // BTCCore - 7.12 Q1C, L3: the creative slots whose resend waited for the budget
+     }
+ 
+     private boolean tickPlayer() {
+@@ -3152,6 +3155,7 @@ public class ServerGamePacketListenerImpl
          ServerboundClientCommandPacket.Action action = packet.getAction();
          switch (action) {
              case PERFORM_RESPAWN:
@@ -129,7 +137,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..bdb9fb52ecab3bd8180c2342e4f0c314
                  if (this.player.wonGame) {
                      this.player.wonGame = false;
                      this.player = this.server.getPlayerList().respawn(this.player, true, Entity.RemovalReason.CHANGED_DIMENSION, RespawnReason.END_PORTAL); // CraftBukkit
-@@ -3203,6 +3206,9 @@ public class ServerGamePacketListenerImpl
+@@ -3203,6 +3207,9 @@ public class ServerGamePacketListenerImpl
      public void handleContainerClose(ServerboundContainerClosePacket packet, org.bukkit.event.inventory.InventoryCloseEvent.Reason reason) {
          // Paper end - Inventory close reason
          PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
@@ -139,7 +147,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..bdb9fb52ecab3bd8180c2342e4f0c314
          // BTC-CORE start - Sentinel integrity seam
          if (reason == org.bukkit.event.inventory.InventoryCloseEvent.Reason.PLAYER) { // the client's own close: the id it names and the one closed below
              dev.btc.core.integrity.SentinelHooks.containerClose(this.player.getUUID(), packet.getContainerId(), this.player.containerMenu.containerId);
-@@ -3655,8 +3661,43 @@ public class ServerGamePacketListenerImpl
+@@ -3655,8 +3662,39 @@ public class ServerGamePacketListenerImpl
              }
  
              boolean validSlot = packet.slotNum() >= 1 && packet.slotNum() <= 45;
@@ -153,8 +161,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..bdb9fb52ecab3bd8180c2342e4f0c314
 +                case KEEP -> {
 +                    this.warnCreativeKept("kept the {} of slot {} of {}: the client sent it back without a component over the bytes a client may send", held, packet.slotNum());
 +                    if (this.returnCreativeCarried(carried, packet.slotNum())) {
-+                        this.player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
-+                            this.player.inventoryMenu.containerId, this.player.inventoryMenu.incrementStateId(), packet.slotNum(), held)); // what the server kept, not what the client made of it
++                        this.resendCreativeSlot(packet.slotNum(), false); // what the server kept, not what the client made of it
 +                    }
 +                    return;
 +                }
@@ -163,10 +170,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..bdb9fb52ecab3bd8180c2342e4f0c314
 +                    this.returnCreativeCarried(carried, packet.slotNum());
 +                    // M2: the client sends its slots by increasing index, the item of the server may come out of a higher slot just after
 +                    this.creativeCarry().waitForTakeOut(packet.slotNum(), packet.itemStack(), held, true, this.tickCount, this.player.level(), this.player.gameMode());
-+                    if (this.creativeCarry().mayResend(packet.slotNum(), this.tickCount)) { // L3: a packet of a few bytes must not get the item (up to the bound going out) sent at will
-+                        this.player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
-+                            this.player.inventoryMenu.containerId, this.player.inventoryMenu.incrementStateId(), packet.slotNum(), held));
-+                    }
++                    this.resendCreativeSlot(packet.slotNum(), true); // at the end of the tick, within the budget: the take out may make it needless
 +                    return;
 +                }
 +                case CARRIED -> {
@@ -184,7 +188,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..bdb9fb52ecab3bd8180c2342e4f0c314
              if (sanitizedItem != itemStack) {
                  long now = Util.getMillis();
                  if (now - this.lastClampedCreativeStackWarning >= 1000L) { // rate limit: a client can send this every tick
-@@ -3705,14 +3746,62 @@ public class ServerGamePacketListenerImpl
+@@ -3705,14 +3743,66 @@ public class ServerGamePacketListenerImpl
              }
              // CraftBukkit end
              if (validSlot && validData) {
@@ -217,6 +221,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..bdb9fb52ecab3bd8180c2342e4f0c314
 +                    net.minecraft.world.inventory.Slot target = this.player.inventoryMenu.getSlot(putDownBefore);
 +                    ItemStack displaced = target.getItem();
 +                    boolean displacedIsTheServers = this.creativeCarry().pendingPlacedIsTheServers();
++                    boolean clientShownStale = this.creativeCarry().pendingShown(); // a resend of the slot went out before the take out: the client shows the wrong item
 +                    this.creativeCarry().pendingDone();
 +                    target.setByPlayer(previous);
 +                    this.player.inventoryMenu.setRemoteSlot(putDownBefore, previous);
@@ -224,8 +229,11 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..bdb9fb52ecab3bd8180c2342e4f0c314
 +                        this.creativeCarry().take(displaced.copy(), putDownBefore, this.tickCount, this.player.level(), this.player.gameMode()); // the client moved it elsewhere
 +                    }
 +                    this.warnCreativeKept("put the {} taken out of slot {} by {} where it was put down before, without a component over the bytes a client may send", previous, packet.slotNum());
-+                    this.player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
-+                        this.player.inventoryMenu.containerId, this.player.inventoryMenu.incrementStateId(), putDownBefore, previous));
++                    if (clientShownStale) {
++                        this.resendCreativeSlot(putDownBefore, false);
++                    } else {
++                        this.creativeCarry().cancelResend(putDownBefore); // the client already shows there the item it moved, which is the server's now
++                    }
 +                } else if (outcome == dev.btc.core.security.item.CreativeSlotGuard.Outcome.SENT && !packet.itemStack().componentsStrippedDuringDecode().isEmpty()) {
 +                    // a skeleton in an empty slot: the item of the server may come out of a higher slot just after
 +                    this.creativeCarry().waitForTakeOut(packet.slotNum(), packet.itemStack(), this.player.inventoryMenu.getSlot(packet.slotNum()).getItem(), false,
@@ -248,16 +256,22 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..bdb9fb52ecab3bd8180c2342e4f0c314
                  } else {
                      LOGGER.warn("Player {} was dropping items too fast in creative mode, ignoring.", this.player.getPlainTextName());
                  }
-@@ -3720,7 +3809,7 @@ public class ServerGamePacketListenerImpl
+@@ -3720,18 +3810,105 @@ public class ServerGamePacketListenerImpl
              // BTCCore start - Scissors-ASP 3090705722: force the client to match the server after a component of its item was stripped
              // The client applied its own item when it loaded a saved toolbar; broadcastChanges() does not resend the slot because
              // setRemoteSlot() already marked it as synced, so the server's real content of the slot is pushed explicitly.
 -            if (validSlot && (packet.itemStack().wereComponentsSanitizedDuringDecode() || sanitizedItem != packet.itemStack())) { // BTCCore - also when the sanitation of the item (a damage type, an amplifier, a count) changed it
+-                this.player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
+-                    this.player.inventoryMenu.containerId,
+-                    this.player.inventoryMenu.incrementStateId(),
+-                    packet.slotNum(),
+-                    this.player.inventoryMenu.getSlot(packet.slotNum()).getItem()
+-                ));
 +            if (validSlot && !carriedBack && (packet.itemStack().wereComponentsSanitizedDuringDecode() || sanitizedItem != packet.itemStack())) { // BTCCore - also when the sanitation of the item (a damage type, an amplifier, a count) changed it // BTCCore - 7.12 Q1C, L3: not an item given back, the client holds it and a skeleton of a few bytes would get it sent
-                 this.player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
-                     this.player.inventoryMenu.containerId,
-                     this.player.inventoryMenu.incrementStateId(),
-@@ -3732,6 +3821,48 @@ public class ServerGamePacketListenerImpl
++                // BTCCore - 7.12 Q1C, L3: within the budget of the connection; a skeleton waiting for the item of the server to come out is resent at the end of the tick only
++                this.resendCreativeSlot(packet.slotNum(), this.creativeCarry().pendingSlot() == packet.slotNum());
+             }
+             // BTCCore end
          }
      }
  
@@ -281,9 +295,58 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..bdb9fb52ecab3bd8180c2342e4f0c314
 +        this.player.inventoryMenu.getSlot(from).setByPlayer(carried);
 +        this.player.inventoryMenu.setRemoteSlot(from, carried);
 +        this.warnCreativeKept("put the {} back in slot {} of {}: the item it went into came back without a component over the bytes a client may send and was kept", carried, from);
-+        this.player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
-+            this.player.inventoryMenu.containerId, this.player.inventoryMenu.incrementStateId(), from, carried));
++        this.resendCreativeSlot(from, false);
 +        return true;
++    }
++
++    // 7.12 Q1C, L3: every slot the server resends of itself after a creative packet goes through one budget of bytes per connection, so a
++    // packet of a few bytes cannot get a heavy item sent at will, whatever the slot. Out of budget, the server keeps its state and only the
++    // send waits: the slot is marked and sent, with what it holds then, once the budget refills (flushCreativeResends, every tick).
++    private void resendCreativeSlot(final int slot, final boolean deferred) {
++        dev.btc.core.security.item.CreativeCarry carry = this.creativeCarry();
++        if (deferred || !carry.mayResend(this.tickCount)) {
++            carry.markResend(slot);
++            return;
++        }
++        this.sendCreativeSlot(slot);
++    }
++
++    public void flushCreativeResends() {
++        dev.btc.core.security.item.CreativeCarry carry = this.creativeCarry;
++        if (carry == null) {
++            return;
++        }
++        int slot;
++        while ((slot = carry.nextResend(this.tickCount)) >= 0 && carry.mayResend(this.tickCount)) {
++            this.sendCreativeSlot(slot);
++        }
++    }
++
++    private void sendCreativeSlot(final int slot) {
++        ItemStack item = this.player.inventoryMenu.getSlot(slot).getItem();
++        this.player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
++            this.player.inventoryMenu.containerId, this.player.inventoryMenu.incrementStateId(), slot, item));
++        this.creativeCarry().resent(slot, this.creativeResendBytes(item));
++    }
++
++    // The bytes of the item on the wire; when it cannot be measured, the budget of a whole second, so the budget is never spent for free
++    private int creativeResendBytes(final ItemStack item) {
++        if (item.isEmpty()) {
++            return 1;
++        }
++        net.minecraft.core.RegistryAccess registries = this.player.registryAccess();
++        if (registries == null) {
++            return dev.btc.core.security.item.CreativeCarry.resendBytesPerSecond();
++        }
++        io.netty.buffer.ByteBuf buffer = io.netty.buffer.Unpooled.buffer();
++        try {
++            ItemStack.OPTIONAL_STREAM_CODEC.encode(new net.minecraft.network.RegistryFriendlyByteBuf(buffer, registries), item);
++            return Math.max(1, buffer.writerIndex());
++        } catch (RuntimeException e) {
++            return dev.btc.core.security.item.CreativeCarry.resendBytesPerSecond();
++        } finally {
++            buffer.release();
++        }
 +    }
 +
 +    // A death, a change of game mode or the inventory closed: the item a creative packet took out of a slot is not given back any more

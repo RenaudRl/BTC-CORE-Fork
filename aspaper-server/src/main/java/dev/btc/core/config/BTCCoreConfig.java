@@ -429,6 +429,7 @@ public final class BTCCoreConfig {
     public static int itemComponentsMaxStringCharsPerCarrier = 4_194_304;
     public static int itemComponentsUntrustedMaxCarrierBytes = 262_144;
     public static int itemComponentsUntrustedMaxItemBytes = 262_144; // 7.12
+    public static int itemComponentsCreativeResendBytesPerSecond = 1_048_576; // 7.12 Q1C: the slots the creative handler shows again, per player
 
     // Minecarts and vehicle collisions (Scissors-ASP b3d0a42ada, ed6f5763df): both off, nothing changes until an admin turns them on.
     public static boolean minecartLimitPerChunk = false;
@@ -1196,6 +1197,7 @@ public final class BTCCoreConfig {
         itemComponentsMaxStringCharsPerCarrier = positive(getInt("security.item-components.max-string-chars-per-carrier", 4_194_304), 4_194_304);
         itemComponentsUntrustedMaxCarrierBytes = positive(getInt("security.item-components.untrusted-max-carrier-bytes", 262_144), 262_144);
         itemComponentsUntrustedMaxItemBytes = positive(getInt("security.item-components.untrusted-max-item-bytes", 262_144), 262_144);
+        itemComponentsCreativeResendBytesPerSecond = positive(getInt("security.item-components.creative-resend-bytes-per-second", 1_048_576), 1_048_576);
         itemComponentsMeasureOnNetworkEncode = getBoolean("security.item-components.measure-on-network-encode", true);
         dev.btc.core.security.item.ItemComponentLimits.configure(itemComponentsEnabled
             ? new dev.btc.core.security.item.ItemComponentLimits(itemComponentsMaxDepth, itemComponentsMaxNodesPerComponent, itemComponentsMaxNodesPerItem,

@@ -651,6 +651,11 @@ security:
     # equipment packet every viewer gets larger than a network frame, and every viewer was kicked. A rich shulker box
     # (27 swords with 40 lines of lore) weighs about 70 KiB. Raise it if creative players copy heavier boxes.
     untrusted-max-item-bytes: 262144
+    # Bytes a second the server may send back, for one player, of the creative slots it shows again of itself (a slot it
+    # keeps against an item that lost a component, an item put back, a slot corrected after sanitation). A packet of a few
+    # bytes could get a bundle of 769 KiB sent back, slot after slot: over this budget the sending waits for a later tick.
+    # The items on the server are kept or put all the same, only what the client is shown waits.
+    creative-resend-bytes-per-second: 1048576
 
   # Instant health and instant damage effects that an item carries as custom effects (a splash potion, a tipped arrow,
   # an area effect cloud made from a potion), wherever the item is read from storage or sent from the creative inventory.

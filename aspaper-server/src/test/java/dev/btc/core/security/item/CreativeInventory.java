@@ -74,6 +74,7 @@ final class CreativeInventory {
         this.inWorld(this.newLevel());
         this.inMode(GameType.CREATIVE);
         when(this.player.hasInfiniteMaterials()).thenReturn(true);
+        when(this.player.registryAccess()).thenReturn(org.bukkit.support.RegistryHelper.registryAccess());
         doAnswer(call -> {
             this.dropped.add(call.getArgument(0));
             final ItemEntity entity = mock(ItemEntity.class);
@@ -121,7 +122,29 @@ final class CreativeInventory {
 
     /** The tick count of the connection. */
     void atTick(final int tick) throws ReflectiveOperationException {
+        this.tick = tick;
         set(ServerGamePacketListenerImpl.class, this.listener, "tickCount", tick);
+    }
+
+    private int tick;
+
+    /** The end of a tick of the connection: the slots the server shows again when it may (none to call before the budget). */
+    void endsTick() throws ReflectiveOperationException {
+        try {
+            ServerGamePacketListenerImpl.class.getMethod("flushCreativeResends").invoke(this.listener);
+        } catch (final NoSuchMethodException before) {
+            // the handler before the budget of the slots shown again
+        }
+        this.atTick(this.tick + 1);
+    }
+
+    /** Every slot packet the server sent back. */
+    List<ItemStack> sentBackAll() {
+        final List<ItemStack> items = new ArrayList<>();
+        for (int slot = 0; slot <= 45; slot++) {
+            items.addAll(this.sentBackFor(slot));
+        }
+        return items;
     }
 
     /** The next creative event is refused by a plugin. */
