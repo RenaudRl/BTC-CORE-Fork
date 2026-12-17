@@ -10,13 +10,22 @@ import org.jspecify.annotations.Nullable;
  * empties its slot, putting it down sends it again, and an item over the bytes a client may send comes back without what it
  * could not send. The last item a creative packet took out of a slot is remembered, with the tick, the world and the game
  * mode of the taking, and given back only in the same world and mode, within {@link #MAX_AGE_TICKS}: a death, a change of
- * world or of mode, or the inventory closed forgets it, so a restored or rolled back item is not given a second time.
+ * world or of mode, or the inventory closed forgets it, so a restored or rolled back item is not given a second time. The client
+ * sends the slots of one click by increasing index: a move to a lower slot puts the item down before it takes it out, so the
+ * put down of a skeleton waits {@link #PENDING_PUT_MAX_AGE_TICKS} for the item of the server to come out of another slot.
  * Used on the thread of the player only (the packets of its connection).
  */
 public final class CreativeCarry {
 
     /** How long an item taken out of a slot waits to be put down again: 30 s, a creative move takes one click. */
     public static final int MAX_AGE_TICKS = 600;
+
+    /**
+     * How long an item put down without what it could not send waits for the server's item to come out of another slot. The
+     * client sends the slots of one click by increasing index, in one go: a move to a lower index puts down before it takes
+     * out. One tick more than the same tick, as the packets of one click may be read on both sides of a tick.
+     */
+    public static final int PENDING_PUT_MAX_AGE_TICKS = 1;
 
     private @Nullable ItemStack taken;
     private int takenTick;
@@ -54,5 +63,73 @@ public final class CreativeCarry {
     /** A death, a respawn or the inventory closed: nothing waits any more. */
     public void forget() {
         this.putDown();
+        this.pendingDone();
+    }
+
+    // ---- an item put down before it is taken out (M2) ------------------------------------------------------------
+
+    private int pendingSlot = -1;
+    private @Nullable ItemStack pendingSkeleton;
+    private @Nullable ItemStack pendingPlaced;
+    private boolean pendingPlacedIsTheServers;
+    private int pendingTick;
+    private @Nullable WeakReference<Object> pendingLevel;
+    private @Nullable Object pendingMode;
+
+    /**
+     * {@code skeleton}, an item that came without what it could not send, was sent for {@code slot}, which holds {@code placed}
+     * now: the skeleton itself put in an empty slot, or the item of the server the slot kept ({@code placedIsTheServers}).
+     */
+    public void waitForTakeOut(final int slot, final ItemStack skeleton, final ItemStack placed, final boolean placedIsTheServers,
+                               final int tick, final Object level, final @Nullable Object mode) {
+        this.pendingSlot = slot;
+        this.pendingSkeleton = skeleton;
+        this.pendingPlaced = placed;
+        this.pendingPlacedIsTheServers = placedIsTheServers;
+        this.pendingTick = tick;
+        this.pendingLevel = new WeakReference<>(level);
+        this.pendingMode = mode;
+    }
+
+    /**
+     * The slot where {@code takenOut}, the item of the server a creative packet takes out of slot {@code from}, was put down
+     * before, or -1: a skeleton of it waits there (same item, the keys that came and those left out), sent in the same world
+     * and mode no more than {@link #PENDING_PUT_MAX_AGE_TICKS} ago, and the slot still holds what was {@code placed} then.
+     */
+    public int putDownBefore(final ItemStack takenOut, final int from, final ItemStack heldThere, final int tick, final Object level,
+                             final @Nullable Object mode) {
+        if (this.pendingSkeleton == null || this.pendingSlot == from) {
+            return -1;
+        }
+        final int age = tick - this.pendingTick;
+        if (age < 0 || age > PENDING_PUT_MAX_AGE_TICKS || this.pendingLevel == null || this.pendingLevel.get() != level
+            || !Objects.equals(this.pendingMode, mode)) {
+            this.pendingDone();
+            return -1;
+        }
+        if (heldThere != this.pendingPlaced || !CreativeSlotGuard.sameButForWhatWasLeftOut(this.pendingSkeleton, takenOut)) {
+            return -1;
+        }
+        return this.pendingSlot;
+    }
+
+    /** The slot {@link #putDownBefore} names, the one of the put down that waits ({@code -1}: none). */
+    public int pendingSlot() {
+        return this.pendingSkeleton == null ? -1 : this.pendingSlot;
+    }
+
+    /** Whether what the waiting slot holds is the item of the server, kept there; else it is the skeleton, to be replaced. */
+    public boolean pendingPlacedIsTheServers() {
+        return this.pendingPlacedIsTheServers;
+    }
+
+    /** The put down is done, or will never be. */
+    public void pendingDone() {
+        this.pendingSlot = -1;
+        this.pendingSkeleton = null;
+        this.pendingPlaced = null;
+        this.pendingPlacedIsTheServers = false;
+        this.pendingLevel = null;
+        this.pendingMode = null;
     }
 }

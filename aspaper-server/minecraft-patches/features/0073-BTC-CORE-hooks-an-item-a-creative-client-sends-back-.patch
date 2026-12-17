@@ -109,7 +109,7 @@ index db3e2ef4f5b2c889140ec3871fd0973ee41bdd9c..b58c3f3249118f600965f6d54a11d4b5
          if (mode == GameType.SPECTATOR) {
              this.removeEntitiesOnShoulder();
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..37d0ae98c4ddee77901ef698991f21f4f518f052 100644
+index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..2aeb939e250299542a21782fb5723318f9bb4397 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -274,6 +274,8 @@ public class ServerGamePacketListenerImpl
@@ -139,7 +139,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..37d0ae98c4ddee77901ef698991f21f4
          // BTC-CORE start - Sentinel integrity seam
          if (reason == org.bukkit.event.inventory.InventoryCloseEvent.Reason.PLAYER) { // the client's own close: the id it names and the one closed below
              dev.btc.core.integrity.SentinelHooks.containerClose(this.player.getUUID(), packet.getContainerId(), this.player.containerMenu.containerId);
-@@ -3655,8 +3661,33 @@ public class ServerGamePacketListenerImpl
+@@ -3655,8 +3661,36 @@ public class ServerGamePacketListenerImpl
              }
  
              boolean validSlot = packet.slotNum() >= 1 && packet.slotNum() <= 45;
@@ -148,13 +148,16 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..37d0ae98c4ddee77901ef698991f21f4
 +            boolean carriedBack = false;
 +            ItemStack held = validSlot ? this.player.inventoryMenu.getSlot(packet.slotNum()).getItem() : ItemStack.EMPTY;
 +            ItemStack carried = validSlot || drop ? this.creativeCarry().carried(this.tickCount, this.player.level(), this.player.gameMode()) : null;
-+            switch (dev.btc.core.security.item.CreativeSlotGuard.decide(itemStack, held, carried)) {
++            dev.btc.core.security.item.CreativeSlotGuard.Outcome outcome = dev.btc.core.security.item.CreativeSlotGuard.decide(itemStack, held, carried);
++            switch (outcome) {
 +                case KEEP -> {
 +                    this.warnCreativeKept("kept the {} of slot {} of {}: the client sent it back without a component over the bytes a client may send", held, packet.slotNum());
 +                    return;
 +                }
 +                case KEEP_AND_RESEND -> {
 +                    this.warnCreativeKept("kept the {} of slot {} of {}: another item, without a component over the bytes a client may send, would have replaced it", held, packet.slotNum());
++                    // M2: the client sends its slots by increasing index, the item of the server may come out of a higher slot just after
++                    this.creativeCarry().waitForTakeOut(packet.slotNum(), packet.itemStack(), held, true, this.tickCount, this.player.level(), this.player.gameMode());
 +                    this.player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
 +                        this.player.inventoryMenu.containerId, this.player.inventoryMenu.incrementStateId(), packet.slotNum(), held));
 +                    return;
@@ -174,7 +177,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..37d0ae98c4ddee77901ef698991f21f4
              if (sanitizedItem != itemStack) {
                  long now = Util.getMillis();
                  if (now - this.lastClampedCreativeStackWarning >= 1000L) { // rate limit: a client can send this every tick
-@@ -3705,6 +3736,15 @@ public class ServerGamePacketListenerImpl
+@@ -3705,14 +3739,54 @@ public class ServerGamePacketListenerImpl
              }
              // CraftBukkit end
              if (validSlot && validData) {
@@ -183,14 +186,43 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..37d0ae98c4ddee77901ef698991f21f4
 +                if (carriedBack) {
 +                    this.creativeCarry().putDown(); // given back once, put in the slot below
 +                }
++                int putDownBefore = -1; // M2: the slot where this item was put down, without what it could not send, before it came out of this one
 +                if (!previous.isEmpty() && !ItemStack.matches(previous, itemStack)) {
-+                    this.creativeCarry().take(previous.copy(), this.tickCount, this.player.level(), this.player.gameMode());
++                    int waiting = this.creativeCarry().pendingSlot();
++                    if (waiting >= 1 && waiting <= 45) {
++                        putDownBefore = this.creativeCarry().putDownBefore(previous, packet.slotNum(), this.player.inventoryMenu.getSlot(waiting).getItem(),
++                            this.tickCount, this.player.level(), this.player.gameMode());
++                    }
++                    if (putDownBefore < 0) {
++                        this.creativeCarry().take(previous.copy(), this.tickCount, this.player.level(), this.player.gameMode());
++                    }
 +                }
 +                // BTCCore end - 7.12 Q1C
                  this.player.inventoryMenu.getSlot(packet.slotNum()).setByPlayer(itemStack);
                  this.player.inventoryMenu.setRemoteSlot(packet.slotNum(), itemStack);
++                // BTCCore start - 7.12 Q1C, M2
++                if (putDownBefore >= 0) {
++                    net.minecraft.world.inventory.Slot target = this.player.inventoryMenu.getSlot(putDownBefore);
++                    ItemStack displaced = target.getItem();
++                    boolean displacedIsTheServers = this.creativeCarry().pendingPlacedIsTheServers();
++                    this.creativeCarry().pendingDone();
++                    target.setByPlayer(previous);
++                    this.player.inventoryMenu.setRemoteSlot(putDownBefore, previous);
++                    if (displacedIsTheServers && !displaced.isEmpty()) {
++                        this.creativeCarry().take(displaced.copy(), this.tickCount, this.player.level(), this.player.gameMode()); // the client moved it elsewhere
++                    }
++                    this.warnCreativeKept("put the {} taken out of slot {} by {} where it was put down before, without a component over the bytes a client may send", previous, packet.slotNum());
++                    this.player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
++                        this.player.inventoryMenu.containerId, this.player.inventoryMenu.incrementStateId(), putDownBefore, previous));
++                } else if (outcome == dev.btc.core.security.item.CreativeSlotGuard.Outcome.SENT && !packet.itemStack().componentsStrippedDuringDecode().isEmpty()) {
++                    // a skeleton in an empty slot: the item of the server may come out of a higher slot just after
++                    this.creativeCarry().waitForTakeOut(packet.slotNum(), packet.itemStack(), this.player.inventoryMenu.getSlot(packet.slotNum()).getItem(), false,
++                        this.tickCount, this.player.level(), this.player.gameMode());
++                }
++                // BTCCore end - 7.12 Q1C, M2
                  this.player.inventoryMenu.broadcastChanges();
-@@ -3713,6 +3753,9 @@ public class ServerGamePacketListenerImpl
+                 if (io.papermc.paper.configuration.GlobalConfiguration.get().unsupportedSettings.updateEquipmentOnPlayerActions) this.player.detectEquipmentUpdates(); // Paper - Force update attributes.
+             } else if (drop && validData) {
                  if (this.dropSpamThrottler.isUnderThreshold()) {
                      this.dropSpamThrottler.increment();
                      this.player.drop(itemStack, true, Prediction.PREDICTED);
@@ -200,7 +232,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..37d0ae98c4ddee77901ef698991f21f4
                  } else {
                      LOGGER.warn("Player {} was dropping items too fast in creative mode, ignoring.", this.player.getPlainTextName());
                  }
-@@ -3732,6 +3775,31 @@ public class ServerGamePacketListenerImpl
+@@ -3732,6 +3806,31 @@ public class ServerGamePacketListenerImpl
          }
      }
  

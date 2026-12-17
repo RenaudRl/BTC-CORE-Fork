@@ -147,6 +147,66 @@ class CreativeEchoTest {
         assertTrue(ItemStack.matches(new ItemStack(Items.STONE, 3), player.in(SLOT_A)));
     }
 
+    // ---- M2: the client sends its slots by increasing index, a move down puts the item down before it takes it out --------
+
+    private static final int INVENTORY_SLOT = 9;
+    private static final int OFFHAND_SLOT = 45;
+
+    @Test
+    void a_bundle_shift_clicked_from_the_hotbar_into_the_inventory_arrives_whole() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_A, bundle);
+
+        player.sends(INVENTORY_SLOT, ClientWire.receivedInCreative(sentToClient(bundle))); // 9 before 36
+        player.sends(SLOT_A, ItemStack.EMPTY);
+
+        assertTrue(player.in(SLOT_A).isEmpty());
+        assertTrue(ItemStack.matches(bundle, player.in(INVENTORY_SLOT)), "put down before it was taken out: " + player.in(INVENTORY_SLOT).get(DataComponents.BUNDLE_CONTENTS));
+    }
+
+    @Test
+    void a_bundle_in_the_off_hand_swapped_with_a_stone_of_the_hotbar_arrives_whole() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(OFFHAND_SLOT, bundle);
+        player.put(SLOT_A, new ItemStack(Items.STONE, 3));
+
+        player.sends(SLOT_A, ClientWire.receivedInCreative(sentToClient(bundle))); // F: 36 before 45
+        player.sends(OFFHAND_SLOT, new ItemStack(Items.STONE, 3));
+
+        assertTrue(ItemStack.matches(bundle, player.in(SLOT_A)), "the bundle of the off hand: " + player.in(SLOT_A));
+        assertTrue(ItemStack.matches(new ItemStack(Items.STONE, 3), player.in(OFFHAND_SLOT)));
+    }
+
+    @Test
+    void a_bundle_of_the_hotbar_swapped_into_the_off_hand_arrives_whole() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_A, bundle);
+        player.put(OFFHAND_SLOT, new ItemStack(Items.STONE, 3));
+
+        player.sends(SLOT_A, new ItemStack(Items.STONE, 3)); // F: 36 before 45, the bundle is taken out first
+        player.sends(OFFHAND_SLOT, ClientWire.receivedInCreative(sentToClient(bundle)));
+
+        assertTrue(ItemStack.matches(bundle, player.in(OFFHAND_SLOT)));
+        assertTrue(ItemStack.matches(new ItemStack(Items.STONE, 3), player.in(SLOT_A)));
+    }
+
+    @Test
+    void a_put_down_waits_for_the_take_out_no_longer_than_its_age() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_A, bundle);
+
+        player.atTick(10);
+        player.sends(INVENTORY_SLOT, ClientWire.receivedInCreative(sentToClient(bundle)));
+        player.atTick(10 + CreativeCarry.PENDING_PUT_MAX_AGE_TICKS + 1);
+        player.sends(SLOT_A, ItemStack.EMPTY);
+
+        assertTrue(player.in(INVENTORY_SLOT).get(DataComponents.BUNDLE_CONTENTS).isEmpty(), "a take out that is not the same move");
+    }
+
     @Test
     void a_moved_bundle_is_given_back_once_and_not_copied() throws ReflectiveOperationException {
         final ItemStack bundle = serverBundle("x");
