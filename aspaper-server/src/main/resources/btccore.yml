@@ -656,6 +656,13 @@ security:
     # bytes could get a bundle of 769 KiB sent back, slot after slot: over this budget the sending waits for a later tick.
     # The items on the server are kept or put all the same, only what the client is shown waits.
     creative-resend-bytes-per-second: 1048576
+    # An item of the server a creative client held only without what it could not send, let go without being put down
+    # (inventory closed, 30 s, death, another world or mode), goes back to a free slot, else to btc-quarantine/. At most
+    # this many such files a minute for one player; over it, or over quarantine-max-mib, the item waits in memory and goes
+    # back as soon as a slot is free.
+    creative-quarantine-per-minute: 4
+    # MiB btc-quarantine/ may hold before such whole items wait in memory instead of being written.
+    quarantine-max-mib: 256
 
   # Instant health and instant damage effects that an item carries as custom effects (a splash potion, a tipped arrow,
   # an area effect cloud made from a potion), wherever the item is read from storage or sent from the creative inventory.

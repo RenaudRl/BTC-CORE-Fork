@@ -50,14 +50,52 @@ class CreativeEchoTest {
         CraftRegistry.setMinecraftRegistry(RegistryHelper.registryAccess());
     }
 
+    private final int quarantineMaxMib = dev.btc.core.config.BTCCoreConfig.itemComponentsQuarantineMaxMib;
+
     @BeforeEach
     void defaults() {
         ItemComponentLimits.configure(ItemComponentLimits.DEFAULTS);
+        dev.btc.core.config.BTCCoreConfig.itemComponentsQuarantineMaxMib = 1_000_000; // the directory of the tests grows from run to run
     }
 
     @AfterEach
     void restore() {
         ItemComponentLimits.configure(this.before);
+        dev.btc.core.config.BTCCoreConfig.itemComponentsQuarantineMaxMib = this.quarantineMaxMib;
+    }
+
+    /**
+     * A stone of the server a client cannot send whole: a custom_data of 4 strings of 30 000 characters (each one under the
+     * 65 535 bytes NBT stores), over the bytes of a component.
+     */
+    static ItemStack heavyStone(final String marker) {
+        final ListTag strings = new ListTag();
+        for (int i = 0; i < 4; i++) {
+            strings.add(StringTag.valueOf(marker + "x".repeat(30_000)));
+        }
+        final CompoundTag tag = new CompoundTag();
+        tag.put("bulk", strings);
+        final ItemStack stone = new ItemStack(Items.STONE);
+        stone.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        return stone;
+    }
+
+    /** The files of whole items in the quarantine that hold {@code marker}. */
+    static int quarantinedWith(final String marker) throws java.io.IOException {
+        assertTrue(ItemQuarantine.awaitIdle(10_000L));
+        final java.nio.file.Path directory = ItemQuarantine.directory();
+        if (!java.nio.file.Files.isDirectory(directory)) {
+            return 0;
+        }
+        int count = 0;
+        try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.list(directory)) {
+            for (final java.nio.file.Path file : files.filter(f -> f.getFileName().toString().contains("-item-minecraft_")).toList()) {
+                if (java.nio.file.Files.readString(file).contains(marker)) {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 
     /** A paper whose custom_data is a list of {@code entries} strings of one character: about 3 bytes and 1 node each. */
@@ -348,6 +386,60 @@ class CreativeEchoTest {
         }
         assertTrue(written != null, "the bundle is written to " + directory.toAbsolutePath());
         assertEquals(16, written.split("minecraft:paper", -1).length - 1, "with its 16 papers");
+    }
+
+    @Test
+    void two_hundred_items_let_go_in_a_second_with_the_inventory_full_get_a_bounded_number_of_files_and_none_is_lost() throws Exception {
+        final String marker = "r" + Long.toString(System.nanoTime(), 36);
+        final ItemStack heavy = heavyStone(marker);
+        final CreativeInventory player = new CreativeInventory();
+        for (int slot = 9; slot <= 44; slot++) {
+            player.put(slot, heavy.copy());
+        }
+
+        player.atTick(100);
+        for (int i = 0; i < 200; i++) { // each take lets go of the item taken before it, with no free slot
+            final int slot = 9 + i % 36;
+            player.sends(slot, ItemStack.EMPTY);
+            player.sends(slot, ClientWire.receivedInCreative(new ItemStack(Items.DIRT)));
+            if (i % 10 == 9) {
+                player.endsTick(); // 200 in 20 ticks: one second
+            }
+        }
+
+        final int written = quarantinedWith(marker);
+        assertTrue(written <= dev.btc.core.config.BTCCoreConfig.itemComponentsCreativeQuarantinePerMinute,
+            written + " files written in a second for one player");
+        for (int slot = 9; slot <= 44; slot++) {
+            player.sends(slot, ItemStack.EMPTY); // the slots free up: what waits in memory goes back
+        }
+        player.endsTick();
+        player.closesInventory();
+        assertEquals(36, player.count(heavy) + quarantinedWith(marker), "none is lost: " + player.count(heavy) + " in the inventory, " + written + " written");
+    }
+
+    @Test
+    void an_item_the_quarantine_has_no_room_for_waits_in_memory_and_goes_back_when_a_slot_is_free() throws Exception {
+        final String marker = "s" + Long.toString(System.nanoTime(), 36);
+        final ItemStack heavy = heavyStone(marker);
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_B, heavy);
+        for (int slot = 9; slot <= 44; slot++) {
+            if (slot != SLOT_B) {
+                player.put(slot, new ItemStack(Items.STONE));
+            }
+        }
+        dev.btc.core.config.BTCCoreConfig.itemComponentsQuarantineMaxMib = 0;
+
+        player.sends(SLOT_B, ItemStack.EMPTY); // taken up
+        player.sends(SLOT_B, ClientWire.receivedInCreative(new ItemStack(Items.DIRT))); // the inventory is full
+        player.closesInventory(); // no slot, no room in the quarantine
+
+        assertEquals(0, player.count(heavy));
+        assertEquals(0, quarantinedWith(marker), "the directory is full: not written");
+        player.sends(SLOT_C, ItemStack.EMPTY); // a slot frees up
+        player.endsTick();
+        assertEquals(1, player.count(heavy), "it waited in memory and went back");
     }
 
     @Test

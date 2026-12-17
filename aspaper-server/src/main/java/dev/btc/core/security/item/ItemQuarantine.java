@@ -61,7 +61,7 @@ public final class ItemQuarantine {
      */
     public static void quarantine(final Object removed, final @Nullable String component, final String source, final String reason,
                                   final Supplier<String> snbt) {
-        write(removed, component, () -> {
+        write(removed, component, false, () -> {
             final String holder = ItemSanitationContext.describeHolder();
             return "# BTC-CORE item quarantine (7.12): a carrier removed from an item because it is over the budget of the carriers\n"
                 + "# component: " + component + "\n"
@@ -73,12 +73,50 @@ public final class ItemQuarantine {
         });
     }
 
+    // ---- the size of the directory (7.12 Q1C) ------------------------------------------------------------------------------
+
+    /** The bytes of the files already in the directory, measured once by the writer thread (no I/O on a thread of the game). */
+    private static final AtomicLong EXISTING_BYTES = new AtomicLong();
+    /** The bytes asked to be written since the start. */
+    private static final AtomicLong WRITTEN_BYTES = new AtomicLong();
+
+    static {
+        WRITER.execute(() -> {
+            final Path directory = directory();
+            if (!Files.isDirectory(directory)) {
+                return;
+            }
+            try (java.util.stream.Stream<Path> files = Files.list(directory)) {
+                EXISTING_BYTES.set(files.mapToLong(file -> {
+                    try {
+                        return Files.size(file);
+                    } catch (final IOException unreadable) {
+                        return 0L;
+                    }
+                }).sum());
+            } catch (final IOException unreadable) {
+                LOGGER.warn("Item quarantine: could not measure {}", directory, unreadable);
+            }
+        });
+    }
+
+    /** The bytes the directory may hold: {@code security.item-components.quarantine-max-mib}. */
+    private static long maxBytes() {
+        return Math.max(0L, (long) dev.btc.core.config.BTCCoreConfig.itemComponentsQuarantineMaxMib) * 1024L * 1024L;
+    }
+
+    /** Whether the directory has room left for a whole item (7.12 Q1C); the files of the carriers count too. */
+    public static boolean hasRoom() {
+        return EXISTING_BYTES.get() + WRITTEN_BYTES.get() < maxBytes();
+    }
+
     /**
      * 7.12 Q1C: writes {@code snbt}, a whole item {@code itemId} of {@code holder} that could not be put back in its inventory
-     * ({@code reason}). {@code item}: the item, written once.
+     * ({@code reason}). {@code item}: the item, written once. {@code false} when it is not written - the directory is full, or
+     * too many files wait - and the caller keeps the item: a whole item is never only in the log.
      */
-    public static void quarantineItem(final Object item, final String itemId, final String holder, final String reason, final Supplier<String> snbt) {
-        write(item, "item-" + itemId, () -> "# BTC-CORE item quarantine (7.12 Q1C): an item of the server a creative client held only without what it could not send,\n"
+    public static boolean quarantineItem(final Object item, final String itemId, final String holder, final String reason, final Supplier<String> snbt) {
+        return write(item, "item-" + itemId, true, () -> "# BTC-CORE item quarantine (7.12 Q1C): an item of the server a creative client held only without what it could not send,\n"
             + "# which could not be put back in the inventory of its player\n"
             + "# item: " + itemId + "\n"
             + "# holder: " + holder + "\n"
@@ -86,23 +124,37 @@ public final class ItemQuarantine {
             + snbt.get() + "\n");
     }
 
-    private static void write(final Object removed, final @Nullable String component, final Supplier<String> content) {
+    // wholeItem: refused over the size of the directory, and forgotten when refused, so it may be written later
+    private static boolean write(final Object removed, final @Nullable String component, final boolean wholeItem, final Supplier<String> content) {
         if (WRITTEN.asMap().putIfAbsent(removed, Boolean.TRUE) != null) {
-            return;
+            return true;
         }
         if (PENDING.incrementAndGet() > MAX_PENDING) {
             PENDING.decrementAndGet();
+            if (wholeItem) {
+                WRITTEN.invalidate(removed);
+                return false;
+            }
             LOGGER.warn("Item quarantine: {} files are already waiting to be written, the removed {} is only in the log", MAX_PENDING, component);
-            return;
+            return false;
         }
         final String text;
         try {
             text = content.get();
         } catch (final RuntimeException failure) {
             PENDING.decrementAndGet();
+            if (wholeItem) {
+                WRITTEN.invalidate(removed);
+            }
             LOGGER.warn("Item quarantine: the removed {} could not be written as SNBT", component, failure);
-            return;
+            return false;
         }
+        if (wholeItem && EXISTING_BYTES.get() + WRITTEN_BYTES.get() + text.length() > maxBytes()) {
+            PENDING.decrementAndGet();
+            WRITTEN.invalidate(removed);
+            return false;
+        }
+        WRITTEN_BYTES.addAndGet(text.length());
         final String name = STAMP.format(Instant.now()) + "-" + SEQUENCE.incrementAndGet() + "-" + fileSafe(component) + ".snbt";
         WRITER.execute(() -> {
             try {
@@ -117,6 +169,7 @@ public final class ItemQuarantine {
                 PENDING.decrementAndGet();
             }
         });
+        return true;
     }
 
     /** Waits until every file asked for so far is written; {@code false} after {@code millis}. */

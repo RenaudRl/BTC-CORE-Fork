@@ -38,9 +38,12 @@ class CreativeCarryTest {
         CraftRegistry.setMinecraftRegistry(RegistryHelper.registryAccess());
     }
 
+    private final int quarantineMaxMib = dev.btc.core.config.BTCCoreConfig.itemComponentsQuarantineMaxMib;
+
     @BeforeEach
     void aBundleTakenUp() throws ReflectiveOperationException {
         ItemComponentLimits.configure(ItemComponentLimits.DEFAULTS);
+        dev.btc.core.config.BTCCoreConfig.itemComponentsQuarantineMaxMib = 1_000_000; // the directory of the tests grows from run to run
         this.player = new CreativeInventory();
         this.player.put(SLOT_A, this.bundle);
         this.player.atTick(100);
@@ -50,6 +53,7 @@ class CreativeCarryTest {
     @AfterEach
     void restore() {
         ItemComponentLimits.configure(this.before);
+        dev.btc.core.config.BTCCoreConfig.itemComponentsQuarantineMaxMib = this.quarantineMaxMib;
     }
 
     private void putDownInB() {

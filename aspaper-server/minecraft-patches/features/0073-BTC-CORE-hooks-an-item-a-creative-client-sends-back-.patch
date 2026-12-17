@@ -173,19 +173,20 @@ index db3e2ef4f5b2c889140ec3871fd0973ee41bdd9c..62d741ce24c10f18945c6eef113499df
          if (event == null) return null;
          if (event.isCancelled()) return event; // need to return the event for the cancel message
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..62df6bdf716856171615b8cfe9619f44f9ab5e1d 100644
+index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..4d949d6773bc3ec8befb159537668d65125e448d 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-@@ -274,6 +274,8 @@ public class ServerGamePacketListenerImpl
+@@ -274,6 +274,9 @@ public class ServerGamePacketListenerImpl
      public ServerPlayer player;
      public final PlayerChunkSender chunkSender;
      private long lastClampedCreativeStackWarning; // BTCCore - Scissors-ASP a5bea5fdcc: rate-limit the log of a clamped creative stack
 +    private dev.btc.core.security.item.CreativeCarry creativeCarry; // BTCCore - 7.12 Q1C: the last item a creative packet took out of a slot, the creative cursor is on the client (made when first used)
 +    private long lastCreativeKeptWarning; // BTCCore - 7.12 Q1C: rate-limit the log of an item kept or given back
++    private long lastCreativeRescueLog; // BTCCore - 7.12 Q1C: rate-limit the log of an item rescued
      private long lastNestedCommandSuggestionWarning; // BTCCore - Scissors-ASP patch 0001: rate-limit the log of a dropped completion request
      private int tickCount;
      private int ackBlockChangesUpTo = -1;
-@@ -388,6 +390,7 @@ public class ServerGamePacketListenerImpl
+@@ -388,6 +391,7 @@ public class ServerGamePacketListenerImpl
                  this.disconnect(Component.translatable("multiplayer.disconnect.idling"), org.bukkit.event.player.PlayerKickEvent.Cause.IDLING); // Paper - kick event cause
              }
          }
@@ -193,7 +194,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..62df6bdf716856171615b8cfe9619f44
      }
  
      private boolean tickPlayer() {
-@@ -2393,6 +2396,7 @@ public class ServerGamePacketListenerImpl
+@@ -2393,6 +2397,7 @@ public class ServerGamePacketListenerImpl
      @Override
      public void onDisconnect(final DisconnectionDetails details) {
          LOGGER.info("{} lost connection: {}", this.player.getPlainTextName(), details.reason().getString());
@@ -201,7 +202,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..62df6bdf716856171615b8cfe9619f44
          // Paper start - Fix kick event leave message not being sent
          if (!this.waitingForSwitchToConfig) this.removePlayerFromWorld(details); // Paper - Don't remove player twice when disconnected during config switch
          // Paper end - Fix kick event leave message not being sent
-@@ -3152,6 +3156,9 @@ public class ServerGamePacketListenerImpl
+@@ -3152,6 +3157,9 @@ public class ServerGamePacketListenerImpl
          ServerboundClientCommandPacket.Action action = packet.getAction();
          switch (action) {
              case PERFORM_RESPAWN:
@@ -211,7 +212,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..62df6bdf716856171615b8cfe9619f44
                  if (this.player.wonGame) {
                      this.player.wonGame = false;
                      this.player = this.server.getPlayerList().respawn(this.player, true, Entity.RemovalReason.CHANGED_DIMENSION, RespawnReason.END_PORTAL); // CraftBukkit
-@@ -3203,6 +3210,9 @@ public class ServerGamePacketListenerImpl
+@@ -3203,6 +3211,9 @@ public class ServerGamePacketListenerImpl
      public void handleContainerClose(ServerboundContainerClosePacket packet, org.bukkit.event.inventory.InventoryCloseEvent.Reason reason) {
          // Paper end - Inventory close reason
          PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
@@ -221,7 +222,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..62df6bdf716856171615b8cfe9619f44
          // BTC-CORE start - Sentinel integrity seam
          if (reason == org.bukkit.event.inventory.InventoryCloseEvent.Reason.PLAYER) { // the client's own close: the id it names and the one closed below
              dev.btc.core.integrity.SentinelHooks.containerClose(this.player.getUUID(), packet.getContainerId(), this.player.containerMenu.containerId);
-@@ -3655,8 +3665,72 @@ public class ServerGamePacketListenerImpl
+@@ -3655,8 +3666,72 @@ public class ServerGamePacketListenerImpl
              }
  
              boolean validSlot = packet.slotNum() >= 1 && packet.slotNum() <= 45;
@@ -295,7 +296,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..62df6bdf716856171615b8cfe9619f44
              if (sanitizedItem != itemStack) {
                  long now = Util.getMillis();
                  if (now - this.lastClampedCreativeStackWarning >= 1000L) { // rate limit: a client can send this every tick
-@@ -3705,33 +3779,274 @@ public class ServerGamePacketListenerImpl
+@@ -3705,33 +3780,313 @@ public class ServerGamePacketListenerImpl
              }
              // CraftBukkit end
              if (validSlot && validData) {
@@ -317,7 +318,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..62df6bdf716856171615b8cfe9619f44
 +                        thrownBefore.setItem(previous); // Q on a slot: the item of the server takes the place of the skeleton on the ground, moved and not copied
 +                        this.warnCreativeKept("threw the {} taken out of slot {} by {} instead of its copy without a component over the bytes a client may send", previous, packet.slotNum());
 +                    } else if (putDownBefore < 0) {
-+                        this.creativeCarry().take(previous.copy(), packet.slotNum(), this.creativeCopies(previous, packet.slotNum()), this.tickCount, this.player.level(), this.player.gameMode());
++                        this.creativeCarry().take(previous.copy(), packet.slotNum(), this.tickCount, this.player.level(), this.player.gameMode());
 +                    }
 +                }
 +                // BTCCore end - 7.12 Q1C
@@ -333,7 +334,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..62df6bdf716856171615b8cfe9619f44
 +                    target.setByPlayer(previous);
 +                    this.player.inventoryMenu.setRemoteSlot(putDownBefore, previous);
 +                    if (displacedIsTheServers && !displaced.isEmpty()) {
-+                        this.creativeCarry().take(displaced.copy(), putDownBefore, this.creativeCopies(displaced, -1), this.tickCount, this.player.level(), this.player.gameMode()); // the client moved it elsewhere
++                        this.creativeCarry().take(displaced.copy(), putDownBefore, this.tickCount, this.player.level(), this.player.gameMode()); // the client moved it elsewhere
 +                    }
 +                    this.warnCreativeKept("put the {} taken out of slot {} by {} where it was put down before, without a component over the bytes a client may send", previous, packet.slotNum());
 +                    if (clientShownStale) {
@@ -435,6 +436,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..62df6bdf716856171615b8cfe9619f44
 +            return;
 +        }
 +        carry.expire(this.tickCount, this.player.level(), this.player.gameMode()); // the age is kept without a packet: the item is rescued, not forgotten
++        carry.retryWaiting(false); // the items that could not be given back yet: a slot may be free now
 +        int slot;
 +        while ((slot = carry.nextResend(this.tickCount)) >= 0 && carry.mayResend(this.tickCount)) {
 +            this.sendCreativeSlot(slot);
@@ -493,42 +495,91 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..62df6bdf716856171615b8cfe9619f44
 +    public void forgetCreativeCarry(final dev.btc.core.security.item.CreativeCarry.Release why) {
 +        if (this.creativeCarry != null) {
 +            this.creativeCarry.forget(why);
++            if (why == dev.btc.core.security.item.CreativeCarry.Release.DISCONNECTED) {
++                for (ItemStack lost : this.creativeCarry.waitingItems()) { // no slot and the quarantine refused it (full): only the log is left
++                    LOGGER.error("Creative inventory: the {} of {} could not be put back nor written to the quarantine before the disconnection: {}",
++                        lost.typeHolder().getRegisteredName(), this.player.getScoreboardName(), lost);
++                }
++            }
 +        }
 +    }
 +
 +    // 7.12 Q1C: an item of the server taken out of a slot that leaves the memory without being given back is held nowhere else - the
 +    // client only had a copy without what it could not send - so it is never forgotten. Into the first free slot of the inventory, shown
 +    // within the budget; out of the inventory it came from (a death, another world or mode, whose inventory a plugin may have swapped)
-+    // or with no free slot, into the 7.12 quarantine. An item the client could send whole may come back once (the creative trash): it is
-+    // creative, and such an item the client may make at will anyway.
-+    private void rescueCreativeItem(final ItemStack item, final dev.btc.core.security.item.CreativeCarry.Release why, final int copiesAtTake) {
-+        if (!this.creativeClientCannotSendWhole(item)) {
-+            return; // the client holds it whole and may put it down whole (as in vanilla): a copy given back would make two
-+        }
-+        ItemStack cursor = this.player.inventoryMenu.getCarried();
-+        if (this.creativeCopies(item, -1) + (cursor != null && ItemStack.matches(item, cursor) ? 1 : 0) > copiesAtTake) {
-+            return; // one more copy than at the take: it was put down whole (a client that could send it), giving it back would make two
++    // or with no free slot, into the 7.12 quarantine: at most creative-quarantine-per-minute files a minute for one player and within
++    // quarantine-max-mib for the directory, else it waits in the memory of the connection and goes back as soon as a slot is free (tried
++    // every tick). An item the client could send whole is not given back: it holds it whole (as in vanilla), a copy would make two. An item
++    // thrown in the creative trash comes back once: accepted, it is creative.
++    private boolean rescueCreativeItem(final ItemStack item, final dev.btc.core.security.item.CreativeCarry.Release why, final boolean retry, final boolean last) {
++        if (!retry) {
++            if (!this.creativeClientCannotSendWhole(item)) {
++                return true; // the client holds it whole and may put it down whole: a copy given back would make two
++            }
++            if (this.creativeHolds(item)) {
++                return true; // already in a slot or the cursor (the very object): nothing to give back
++            }
 +        }
 +        boolean sameInventory = why != dev.btc.core.security.item.CreativeCarry.Release.DIED
 +            && why != dev.btc.core.security.item.CreativeCarry.Release.CONTEXT_CHANGED && !this.player.isDeadOrDying();
 +        int free = sameInventory ? this.creativeFreeSlot() : -1;
++        String itemId = item.typeHolder().getRegisteredName();
 +        if (free >= 0) {
 +            this.player.inventoryMenu.getSlot(free).setByPlayer(item);
-+            LOGGER.info("Creative inventory: put the {} of {}, let go without being put down ({}), in the free slot {}",
-+                item.typeHolder().getRegisteredName(), this.player.getScoreboardName(), why, free);
++            this.logCreativeRescue(false, "Creative inventory: put the {} of {}, let go without being put down ({}), in the free slot {}", itemId, why, free);
 +            if (why != dev.btc.core.security.item.CreativeCarry.Release.DISCONNECTED) {
 +                this.resendCreativeSlot(free, false);
 +            }
-+            return;
++            return true;
 +        }
-+        String itemId = item.typeHolder().getRegisteredName();
-+        LOGGER.warn("Creative inventory: the {} of {}, let go without being put down ({}), has no slot to go back to: written to the quarantine {}",
-+            itemId, this.player.getScoreboardName(), why, dev.btc.core.security.item.ItemQuarantine.directory().toAbsolutePath());
++        if (!dev.btc.core.security.item.ItemQuarantine.hasRoom()) {
++            this.logCreativeRescue(true, "Creative inventory: the {} of {}, let go without being put down ({}), waits in memory: btc-quarantine/ is over quarantine-max-mib{}", itemId, why, "");
++            return false;
++        }
++        long now = Util.getMillis();
++        if (!last && !this.creativeCarry().mayQuarantine(now, dev.btc.core.config.BTCCoreConfig.itemComponentsCreativeQuarantinePerMinute)) {
++            if (this.creativeCarry().warnQuarantineLimited()) {
++                LOGGER.warn("Creative inventory: the {} of {}, let go without being put down ({}), waits in memory: {} items a minute at most go to the quarantine for one player",
++                    itemId, this.player.getScoreboardName(), why, dev.btc.core.config.BTCCoreConfig.itemComponentsCreativeQuarantinePerMinute);
++            }
++            return false;
++        }
 +        net.minecraft.core.RegistryAccess registries = this.player.registryAccess();
-+        dev.btc.core.security.item.ItemQuarantine.quarantineItem(item, itemId, String.valueOf(this.player.getScoreboardName()) + " " + this.player.getUUID(),
++        boolean written = dev.btc.core.security.item.ItemQuarantine.quarantineItem(item, itemId, String.valueOf(this.player.getScoreboardName()) + " " + this.player.getUUID(),
 +            "creative item let go without being put down: " + why, () -> registries == null ? String.valueOf(item)
 +                : ItemStack.CODEC.encodeStart(registries.createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE), item)
 +                    .result().map(String::valueOf).orElse("<the persistent codec cannot write it>"));
++        if (!written) {
++            this.logCreativeRescue(true, "Creative inventory: the {} of {}, let go without being put down ({}), waits in memory: the quarantine did not take it{}", itemId, why, "");
++            return false;
++        }
++        this.logCreativeRescue(true, "Creative inventory: the {} of {}, let go without being put down ({}), has no slot to go back to: written to {}",
++            itemId, why, dev.btc.core.security.item.ItemQuarantine.directory().toAbsolutePath());
++        return true;
++    }
++
++    // one line a second at most for the rescues of one player
++    private void logCreativeRescue(final boolean warn, final String message, final String itemId, final dev.btc.core.security.item.CreativeCarry.Release why, final Object detail) {
++        long now = Util.getMillis();
++        if (now - this.lastCreativeRescueLog < 1000L) {
++            return;
++        }
++        this.lastCreativeRescueLog = now;
++        if (warn) {
++            LOGGER.warn(message, itemId, this.player.getScoreboardName(), why, detail);
++        } else {
++            LOGGER.info(message, itemId, this.player.getScoreboardName(), why, detail);
++        }
++    }
++
++    // Whether a slot of the inventory or the cursor holds this very item (the same object)
++    private boolean creativeHolds(final ItemStack item) {
++        for (int slot = 0; slot <= 45; slot++) {
++            if (this.player.inventoryMenu.getSlot(slot).getItem() == item) {
++                return true;
++            }
++        }
++        return this.player.inventoryMenu.getCarried() == item;
 +    }
 +
 +    // Whether a client that holds this item could not send it back whole (DataComponentPatch#clientCannotSendWhole): only such an item is
@@ -537,17 +588,6 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..62df6bdf716856171615b8cfe9619f44
 +    private boolean creativeClientCannotSendWhole(final ItemStack item) {
 +        net.minecraft.core.RegistryAccess registries = this.player.registryAccess();
 +        return registries == null || net.minecraft.core.component.DataComponentPatch.clientCannotSendWhole(item.getComponentsPatch(), registries);
-+    }
-+
-+    // How many slots of the inventory (1..45) other than {@code except} hold the same item as {@code item}
-+    private int creativeCopies(final ItemStack item, final int except) {
-+        int copies = 0;
-+        for (int slot = 1; slot <= 45; slot++) {
-+            if (slot != except && ItemStack.matches(item, this.player.inventoryMenu.getSlot(slot).getItem())) {
-+                copies++;
-+            }
-+        }
-+        return copies;
 +    }
 +
 +    // The first empty slot of the inventory in the order of Inventory#add: the hotbar, then the main inventory (menu slots 36..44, 9..35)

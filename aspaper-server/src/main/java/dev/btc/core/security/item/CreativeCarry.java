@@ -55,33 +55,87 @@ public final class CreativeCarry {
      */
     @FunctionalInterface
     public interface Rescue {
-        /** {@code copiesAtTake}: how many other slots held the same item when it was taken (more now: it was put down whole). */
-        void rescue(ItemStack item, Release why, int copiesAtTake);
+        /**
+         * Gives {@code item} back (a free slot, or the quarantine); {@code false} when it cannot now (no free slot, the quarantine
+         * limited): it waits here and is tried again. {@code retry}: an item that waited already (known to be given back).
+         * {@code last}: the connection ends, there is no later.
+         */
+        boolean rescue(ItemStack item, Release why, boolean retry, boolean last);
     }
 
     private final Rescue rescue;
+    /** Items let go that could not be given back yet; the server holds them nowhere else, so they wait here, never dropped. */
+    private final java.util.ArrayDeque<Waiting> waiting = new java.util.ArrayDeque<>();
+
+    private record Waiting(ItemStack item, Release why) {
+    }
 
     public CreativeCarry(final Rescue rescue) {
         this.rescue = Objects.requireNonNull(rescue, "rescue");
     }
 
+    /** Tries again to give back the items that wait (every tick of the connection; {@code last}: the connection ends). */
+    public void retryWaiting(final boolean last) {
+        for (int left = this.waiting.size(); left > 0; left--) {
+            final Waiting next = this.waiting.poll();
+            if (!this.rescue.rescue(next.item(), next.why(), true, last)) {
+                this.waiting.add(next);
+            }
+        }
+    }
+
+    /** The items still waiting to be given back. */
+    public java.util.List<ItemStack> waitingItems() {
+        return this.waiting.stream().map(Waiting::item).toList();
+    }
+
+    // ---- the quarantine of one connection, a few items a minute ----------------------------------------------------------
+
+    private long quarantineWindowStart = Long.MIN_VALUE;
+    private int quarantinedInWindow;
+    private boolean quarantineLimitWarned;
+
+    /**
+     * Whether an item may be written to the quarantine at {@code nowMillis}: at most {@code perMinute} in a minute, so a client
+     * whose inventory is full cannot get files written in a loop. Counts it when it may.
+     */
+    public boolean mayQuarantine(final long nowMillis, final int perMinute) {
+        if (this.quarantineWindowStart == Long.MIN_VALUE || nowMillis - this.quarantineWindowStart >= 60_000L || nowMillis < this.quarantineWindowStart) {
+            this.quarantineWindowStart = nowMillis;
+            this.quarantinedInWindow = 0;
+            this.quarantineLimitWarned = false;
+        }
+        if (this.quarantinedInWindow >= perMinute) {
+            return false;
+        }
+        this.quarantinedInWindow++;
+        return true;
+    }
+
+    /** Whether the limit of the quarantine is to be written in the log: once in a window. */
+    public boolean warnQuarantineLimited() {
+        if (this.quarantineLimitWarned) {
+            return false;
+        }
+        this.quarantineLimitWarned = true;
+        return true;
+    }
+
     private @Nullable ItemStack taken;
     private int takenFrom = -1;
-    private int takenCopies;
     private int takenTick;
     private @Nullable WeakReference<Object> takenLevel;
     private @Nullable Object takenMode;
 
     /**
      * {@code item} was taken out of slot {@code from} by a creative packet at {@code tick}, in {@code level}, in game mode
-     * {@code mode}, while {@code copiesElsewhere} other slots held the same item. An item still waiting is let go first
-     * ({@link Release#REPLACED}); the rescue only gives back an item the client could not send whole.
+     * {@code mode}. An item still waiting is let go first ({@link Release#REPLACED}); the rescue only gives back an item the
+     * client could not send whole.
      */
-    public void take(final ItemStack item, final int from, final int copiesElsewhere, final int tick, final Object level, final @Nullable Object mode) {
+    public void take(final ItemStack item, final int from, final int tick, final Object level, final @Nullable Object mode) {
         this.release(Release.REPLACED);
         this.taken = item;
         this.takenFrom = from;
-        this.takenCopies = copiesElsewhere;
         this.takenTick = tick;
         this.takenLevel = new WeakReference<>(level);
         this.takenMode = mode;
@@ -112,10 +166,9 @@ public final class CreativeCarry {
     /** The item waiting to be put down leaves the memory without being given back: it is rescued, once. */
     private void release(final Release why) {
         final ItemStack item = this.taken;
-        final int copies = this.takenCopies;
         this.putDown();
-        if (item != null && !item.isEmpty()) {
-            this.rescue.rescue(item, why, copies);
+        if (item != null && !item.isEmpty() && !this.rescue.rescue(item, why, false, why == Release.DISCONNECTED)) {
+            this.waiting.add(new Waiting(item, why));
         }
     }
 
@@ -142,6 +195,9 @@ public final class CreativeCarry {
      */
     public void forget(final Release why) {
         this.release(why);
+        if (why == Release.DISCONNECTED) {
+            this.retryWaiting(true);
+        }
         this.pendingDone();
         this.throwDone();
         this.cancelledThrowDone();
