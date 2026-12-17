@@ -109,7 +109,7 @@ index db3e2ef4f5b2c889140ec3871fd0973ee41bdd9c..b58c3f3249118f600965f6d54a11d4b5
          if (mode == GameType.SPECTATOR) {
              this.removeEntitiesOnShoulder();
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..d9d4dcf7371c09db22d3ebcd2bcb7456a0710129 100644
+index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..f49cfb4f1385bf9f0ea1ade44c0ed644e6ab5a9b 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -274,6 +274,8 @@ public class ServerGamePacketListenerImpl
@@ -179,7 +179,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..d9d4dcf7371c09db22d3ebcd2bcb7456
              if (sanitizedItem != itemStack) {
                  long now = Util.getMillis();
                  if (now - this.lastClampedCreativeStackWarning >= 1000L) { // rate limit: a client can send this every tick
-@@ -3705,14 +3741,54 @@ public class ServerGamePacketListenerImpl
+@@ -3705,14 +3741,62 @@ public class ServerGamePacketListenerImpl
              }
              // CraftBukkit end
              if (validSlot && validData) {
@@ -195,7 +195,12 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..d9d4dcf7371c09db22d3ebcd2bcb7456
 +                        putDownBefore = this.creativeCarry().putDownBefore(previous, packet.slotNum(), this.player.inventoryMenu.getSlot(waiting).getItem(),
 +                            this.tickCount, this.player.level(), this.player.gameMode());
 +                    }
-+                    if (putDownBefore < 0) {
++                    net.minecraft.world.entity.item.ItemEntity thrownBefore = putDownBefore < 0
++                        ? this.creativeCarry().thrownBefore(previous, this.tickCount, this.player.level(), this.player.gameMode()) : null;
++                    if (thrownBefore != null) {
++                        thrownBefore.setItem(previous); // Q on a slot: the item of the server takes the place of the skeleton on the ground, moved and not copied
++                        this.warnCreativeKept("threw the {} taken out of slot {} by {} instead of its copy without a component over the bytes a client may send", previous, packet.slotNum());
++                    } else if (putDownBefore < 0) {
 +                        this.creativeCarry().take(previous.copy(), this.tickCount, this.player.level(), this.player.gameMode());
 +                    }
 +                }
@@ -227,14 +232,18 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..d9d4dcf7371c09db22d3ebcd2bcb7456
              } else if (drop && validData) {
                  if (this.dropSpamThrottler.isUnderThreshold()) {
                      this.dropSpamThrottler.increment();
-                     this.player.drop(itemStack, true, Prediction.PREDICTED);
+-                    this.player.drop(itemStack, true, Prediction.PREDICTED);
++                    net.minecraft.world.entity.item.ItemEntity thrown = this.player.drop(itemStack, true, Prediction.PREDICTED); // BTCCore - 7.12 Q1C: the entity
 +                    if (carriedBack) {
 +                        this.creativeCarry().putDown(); // BTCCore - 7.12 Q1C: given back once, dropped
++                    } else if (thrown != null && !packet.itemStack().componentsStrippedDuringDecode().isEmpty()) {
++                        // BTCCore - 7.12 Q1C: Q on a slot throws the client's copy first, then empties the slot: the item of the server may come out just after
++                        this.creativeCarry().waitForTakeOutAfterThrow(packet.itemStack(), thrown, this.tickCount, this.player.level(), this.player.gameMode());
 +                    }
                  } else {
                      LOGGER.warn("Player {} was dropping items too fast in creative mode, ignoring.", this.player.getPlainTextName());
                  }
-@@ -3720,7 +3796,7 @@ public class ServerGamePacketListenerImpl
+@@ -3720,7 +3804,7 @@ public class ServerGamePacketListenerImpl
              // BTCCore start - Scissors-ASP 3090705722: force the client to match the server after a component of its item was stripped
              // The client applied its own item when it loaded a saved toolbar; broadcastChanges() does not resend the slot because
              // setRemoteSlot() already marked it as synced, so the server's real content of the slot is pushed explicitly.
@@ -243,7 +252,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..d9d4dcf7371c09db22d3ebcd2bcb7456
                  this.player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
                      this.player.inventoryMenu.containerId,
                      this.player.inventoryMenu.incrementStateId(),
-@@ -3732,6 +3808,31 @@ public class ServerGamePacketListenerImpl
+@@ -3732,6 +3816,31 @@ public class ServerGamePacketListenerImpl
          }
      }
  

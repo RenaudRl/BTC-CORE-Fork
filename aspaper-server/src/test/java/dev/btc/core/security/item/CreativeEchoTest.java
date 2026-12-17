@@ -208,6 +208,40 @@ class CreativeEchoTest {
         assertTrue(player.in(INVENTORY_SLOT).get(DataComponents.BUNDLE_CONTENTS).isEmpty(), "a take out that is not the same move");
     }
 
+    // ---- bench replay, Q on a slot: the client throws its copy first, then empties the slot ----------------------------------
+
+    @Test
+    void a_bundle_thrown_with_q_from_its_slot_is_thrown_whole_and_once() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_A, bundle);
+
+        player.sends(-1, ClientWire.receivedInCreative(sentToClient(bundle))); // THROW: the drop of the client's copy, first
+        player.sends(SLOT_A, ItemStack.EMPTY); // then the slot, same tick
+
+        assertTrue(player.in(SLOT_A).isEmpty());
+        assertEquals(1, player.thrown.size(), "one item on the ground");
+        assertTrue(ItemStack.matches(bundle, player.thrown.getFirst().getItem()), "the bundle on the ground lost its 16 papers: " + player.thrown.getFirst().getItem().get(DataComponents.BUNDLE_CONTENTS));
+        player.sends(SLOT_B, ClientWire.receivedInCreative(sentToClient(bundle)));
+        assertTrue(player.in(SLOT_B).get(DataComponents.BUNDLE_CONTENTS).isEmpty(), "thrown, it is not given back a second time");
+    }
+
+    @Test
+    void a_skeleton_thrown_waits_for_the_slot_no_longer_than_its_age() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_A, bundle);
+
+        player.atTick(10);
+        player.sends(-1, ClientWire.receivedInCreative(sentToClient(bundle)));
+        player.atTick(10 + CreativeCarry.PENDING_PUT_MAX_AGE_TICKS + 1);
+        player.sends(SLOT_A, ItemStack.EMPTY);
+
+        assertTrue(player.thrown.getFirst().getItem().get(DataComponents.BUNDLE_CONTENTS).isEmpty(), "another move: the bundle waits in the memory");
+        player.sends(SLOT_B, ClientWire.receivedInCreative(sentToClient(bundle)));
+        assertTrue(ItemStack.matches(bundle, player.in(SLOT_B)), "and is given back once");
+    }
+
     // ---- L3: a packet of a few bytes does not get 769 KiB sent back at will ------------------------------------------------
 
     /** A stone whose max_stack_size of 500 travels as a VarInt and that the persistent codec (1 to 99) refuses: a few bytes, left out. */

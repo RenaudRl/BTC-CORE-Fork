@@ -30,6 +30,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.util.Prediction;
 import net.minecraft.util.TickThrottler;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.inventory.InventoryMenu;
@@ -52,6 +53,8 @@ final class CreativeInventory {
 
     final Map<Integer, ItemStack> slots = new HashMap<>();
     final List<ItemStack> dropped = new ArrayList<>();
+    /** The item entities the drops made, whose item the server may still change. */
+    final List<ItemEntity> thrown = new ArrayList<>();
     private final Map<Integer, Slot> slotMocks = new HashMap<>();
     private final ServerGamePacketListenerImpl listener;
     private final ServerGamePacketListenerImpl sentBack = mock(ServerGamePacketListenerImpl.class);
@@ -73,7 +76,15 @@ final class CreativeInventory {
         when(this.player.hasInfiniteMaterials()).thenReturn(true);
         doAnswer(call -> {
             this.dropped.add(call.getArgument(0));
-            return null;
+            final ItemEntity entity = mock(ItemEntity.class);
+            final java.util.concurrent.atomic.AtomicReference<ItemStack> held = new java.util.concurrent.atomic.AtomicReference<>(call.getArgument(0));
+            when(entity.getItem()).thenAnswer(get -> held.get());
+            doAnswer(set -> {
+                held.set(set.getArgument(0));
+                return null;
+            }).when(entity).setItem(any(ItemStack.class));
+            this.thrown.add(entity);
+            return entity;
         }).when(this.player).drop(any(ItemStack.class), anyBoolean(), any(Prediction.class));
         when(menu.getSlot(anyInt())).thenAnswer(call -> this.slot(call.getArgument(0)));
         when(menu.getBukkitView()).thenReturn(mock(CraftInventoryView.class));

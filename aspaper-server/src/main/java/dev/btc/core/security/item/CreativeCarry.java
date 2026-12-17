@@ -2,6 +2,7 @@ package dev.btc.core.security.item;
 
 import java.lang.ref.WeakReference;
 import java.util.Objects;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import org.jspecify.annotations.Nullable;
 
@@ -54,7 +55,7 @@ public final class CreativeCarry {
         }
         final int age = tick - this.takenTick;
         if (age < 0 || age > MAX_AGE_TICKS || this.takenLevel == null || this.takenLevel.get() != level || !Objects.equals(this.takenMode, mode)) {
-            this.forget();
+            this.putDown();
             return null;
         }
         return this.taken;
@@ -71,6 +72,61 @@ public final class CreativeCarry {
     public void forget() {
         this.putDown();
         this.pendingDone();
+        this.throwDone();
+    }
+
+    // ---- an item thrown before it is taken out (Q on a slot) -----------------------------------------------------------
+
+    private @Nullable ItemStack throwSkeleton;
+    private @Nullable ItemEntity thrownEntity;
+    private @Nullable ItemStack thrownStack;
+    private int throwTick;
+    private @Nullable WeakReference<Object> throwLevel;
+    private @Nullable Object throwMode;
+
+    /**
+     * {@code skeleton}, an item that came without what it could not send, was thrown as {@code entity}. Q on a slot sends the
+     * throw of the client's copy first, then the slot emptied: if the item of the server the skeleton stands for comes out of a
+     * slot within {@link #PENDING_PUT_MAX_AGE_TICKS}, it takes the place of the skeleton on the ground.
+     */
+    public void waitForTakeOutAfterThrow(final ItemStack skeleton, final ItemEntity entity, final int tick, final Object level, final @Nullable Object mode) {
+        this.throwSkeleton = skeleton;
+        this.thrownEntity = entity;
+        this.thrownStack = entity.getItem();
+        this.throwTick = tick;
+        this.throwLevel = new WeakReference<>(level);
+        this.throwMode = mode;
+    }
+
+    /**
+     * The entity on the ground that stands for {@code takenOut}, the item of the server a creative packet takes out of a slot,
+     * or {@code null}: thrown no more than {@link #PENDING_PUT_MAX_AGE_TICKS} ago in the same world and mode, still there with
+     * the skeleton as its item, and the skeleton has the keys of {@code takenOut} (L2). Done with the wait either way.
+     */
+    public @Nullable ItemEntity thrownBefore(final ItemStack takenOut, final int tick, final Object level, final @Nullable Object mode) {
+        final ItemEntity entity = this.thrownEntity;
+        final ItemStack skeleton = this.throwSkeleton;
+        final ItemStack stack = this.thrownStack;
+        final int age = tick - this.throwTick;
+        final boolean sameContext = this.throwLevel != null && this.throwLevel.get() == level && Objects.equals(this.throwMode, mode);
+        if (entity == null || skeleton == null || age < 0 || age > PENDING_PUT_MAX_AGE_TICKS || !sameContext) {
+            this.throwDone();
+            return null;
+        }
+        if (entity.isRemoved() || entity.getItem() != stack || !CreativeSlotGuard.sameButForWhatWasLeftOut(skeleton, takenOut)) {
+            return null;
+        }
+        this.throwDone();
+        return entity;
+    }
+
+    /** The throw is done, or will never be. */
+    public void throwDone() {
+        this.throwSkeleton = null;
+        this.thrownEntity = null;
+        this.thrownStack = null;
+        this.throwLevel = null;
+        this.throwMode = null;
     }
 
     // ---- a slot shown again (L3) -----------------------------------------------------------------------------------
