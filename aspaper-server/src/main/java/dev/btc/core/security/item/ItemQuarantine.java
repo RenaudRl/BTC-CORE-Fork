@@ -61,6 +61,32 @@ public final class ItemQuarantine {
      */
     public static void quarantine(final Object removed, final @Nullable String component, final String source, final String reason,
                                   final Supplier<String> snbt) {
+        write(removed, component, () -> {
+            final String holder = ItemSanitationContext.describeHolder();
+            return "# BTC-CORE item quarantine (7.12): a carrier removed from an item because it is over the budget of the carriers\n"
+                + "# component: " + component + "\n"
+                + "# item: " + ItemSanitationContext.describeItem() + "\n"
+                + "# holder: " + (holder == null ? "<unknown>" : holder) + "\n"
+                + "# during: " + source + "\n"
+                + "# reason: " + ItemSanitationContext.sanitize(reason) + "\n"
+                + snbt.get() + "\n";
+        });
+    }
+
+    /**
+     * 7.12 Q1C: writes {@code snbt}, a whole item {@code itemId} of {@code holder} that could not be put back in its inventory
+     * ({@code reason}). {@code item}: the item, written once.
+     */
+    public static void quarantineItem(final Object item, final String itemId, final String holder, final String reason, final Supplier<String> snbt) {
+        write(item, "item-" + itemId, () -> "# BTC-CORE item quarantine (7.12 Q1C): an item of the server a creative client held only without what it could not send,\n"
+            + "# which could not be put back in the inventory of its player\n"
+            + "# item: " + itemId + "\n"
+            + "# holder: " + holder + "\n"
+            + "# reason: " + ItemSanitationContext.sanitize(reason) + "\n"
+            + snbt.get() + "\n");
+    }
+
+    private static void write(final Object removed, final @Nullable String component, final Supplier<String> content) {
         if (WRITTEN.asMap().putIfAbsent(removed, Boolean.TRUE) != null) {
             return;
         }
@@ -71,14 +97,7 @@ public final class ItemQuarantine {
         }
         final String text;
         try {
-            final String holder = ItemSanitationContext.describeHolder();
-            text = "# BTC-CORE item quarantine (7.12): a carrier removed from an item because it is over the budget of the carriers\n"
-                + "# component: " + component + "\n"
-                + "# item: " + ItemSanitationContext.describeItem() + "\n"
-                + "# holder: " + (holder == null ? "<unknown>" : holder) + "\n"
-                + "# during: " + source + "\n"
-                + "# reason: " + ItemSanitationContext.sanitize(reason) + "\n"
-                + snbt.get() + "\n";
+            text = content.get();
         } catch (final RuntimeException failure) {
             PENDING.decrementAndGet();
             LOGGER.warn("Item quarantine: the removed {} could not be written as SNBT", component, failure);

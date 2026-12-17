@@ -264,6 +264,80 @@ class CreativeEchoTest {
         assertTrue(ItemStack.matches(bundle, player.in(SLOT_B)), "and it is still there once the inventory is closed");
     }
 
+    // ---- bench replay 3: the net, an item of the server taken out of a slot is never forgotten ------------------------------
+
+    @Test
+    void the_slot_emptied_again_after_a_cancelled_throw_and_the_close_leave_the_bundle_once_in_the_inventory() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_B, bundle);
+        player.dropsCancelled(true);
+        final ItemStack shown = bundle.copy();
+        shown.remove(DataComponents.BUNDLE_CONTENTS); // the copy the cancel put back in the hand, as the client shows it
+
+        player.atTick(477);
+        player.sends(-1, ClientWire.receivedInCreative(sentToClient(bundle))); // the throw, cancelled
+        player.sends(SLOT_B, ItemStack.EMPTY); // kept: its throw did not happen
+        player.untilTick(480);
+        player.sends(SLOT_A, ClientWire.receivedInCreative(shown)); // the echo of slot 36
+        player.sends(SLOT_B, ItemStack.EMPTY); // 37 emptied a second time
+        player.untilTick(483);
+        player.sends(SLOT_B, ClientWire.receivedInCreative(sentToClient(bundle))); // 37 sent back: given back
+        player.untilTick(484);
+        player.sends(SLOT_B, ItemStack.EMPTY); // emptied again
+        player.closesInventory();
+
+        assertTrue(player.thrown.isEmpty(), "nothing on the ground");
+        assertEquals(1, player.count(bundle), "the bundle with its 16 papers, once, in the inventory: " + player.slots);
+    }
+
+    @Test
+    void an_item_let_go_at_the_close_with_the_inventory_full_is_written_to_the_quarantine() throws Exception {
+        final String marker = "q" + Long.toString(System.nanoTime(), 36);
+        final ItemStack bundle = serverBundle(marker);
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_B, bundle);
+        for (int slot = 9; slot <= 44; slot++) {
+            if (slot != SLOT_B) {
+                player.put(slot, new ItemStack(Items.STONE));
+            }
+        }
+
+        player.sends(SLOT_B, ItemStack.EMPTY); // taken up
+        player.sends(SLOT_B, ClientWire.receivedInCreative(new ItemStack(Items.DIRT))); // the slot filled with something else: the inventory is full
+        player.closesInventory();
+
+        assertEquals(0, player.count(bundle), "no free slot");
+        assertTrue(ItemQuarantine.awaitIdle(10_000L));
+        final java.nio.file.Path directory = ItemQuarantine.directory();
+        String written = null;
+        try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.list(directory)) {
+            for (final java.nio.file.Path file : files.filter(f -> f.getFileName().toString().endsWith("item-minecraft_bundle.snbt")).toList()) {
+                final String text = java.nio.file.Files.readString(file);
+                if (text.contains(marker)) {
+                    written = text;
+                }
+            }
+        }
+        assertTrue(written != null, "the bundle is written to " + directory.toAbsolutePath());
+        assertEquals(16, written.split("minecraft:paper", -1).length - 1, "with its 16 papers");
+    }
+
+    @Test
+    void an_item_taken_up_and_not_put_down_is_put_back_in_the_inventory_after_its_age() throws ReflectiveOperationException {
+        final ItemStack bundle = serverBundle("x");
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_B, bundle);
+
+        player.atTick(100);
+        player.sends(SLOT_B, ItemStack.EMPTY); // taken up, and no packet after
+        player.untilTick(100 + CreativeCarry.MAX_AGE_TICKS + 2);
+
+        assertEquals(1, player.count(bundle), "put back once: " + player.slots);
+        assertTrue(ItemStack.matches(bundle, player.in(SLOT_A)), "in the first free slot");
+        assertTrue(player.sentBackFor(SLOT_A).stream().anyMatch(sent -> ItemStack.matches(bundle, sent)), "and shown there");
+    }
+
     @Test
     void a_bundle_whose_throw_the_drop_limiter_holds_back_stays_in_its_slot() throws ReflectiveOperationException {
         final ItemStack bundle = serverBundle("x");

@@ -142,6 +142,24 @@ final class CreativeInventory {
         this.atTick(this.tick + 1);
     }
 
+    /** Ends the ticks of the connection until {@code tick}. */
+    void untilTick(final int tick) throws ReflectiveOperationException {
+        while (this.tick < tick) {
+            this.endsTick();
+        }
+    }
+
+    /** How many slots hold {@code item} (same item, same components, same count). */
+    int count(final ItemStack item) {
+        int count = 0;
+        for (final ItemStack held : this.slots.values()) {
+            if (ItemStack.matches(item, held)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     /** Every slot packet the server sent back. */
     List<ItemStack> sentBackAll() {
         final List<ItemStack> items = new ArrayList<>();

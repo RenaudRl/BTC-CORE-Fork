@@ -75,6 +75,8 @@ class CreativeCarryTest {
         this.putDownInB();
         assertFalse(this.givenBackInB(), "taken more than " + CreativeCarry.MAX_AGE_TICKS + " ticks ago");
         assertTrue(this.player.in(SLOT_B).get(DataComponents.BUNDLE_CONTENTS).isEmpty());
+        assertTrue(ItemStack.matches(this.bundle, this.player.in(SLOT_A)), "rescued in the first free slot, not forgotten");
+        assertEquals(1, this.player.count(this.bundle));
     }
 
     @Test
@@ -82,6 +84,7 @@ class CreativeCarryTest {
         this.player.inMode(GameType.SURVIVAL); // a plugin may leave the abilities of creative to a player in another mode
         this.putDownInB();
         assertFalse(this.givenBackInB());
+        assertEquals(0, this.player.count(this.bundle), "another mode, maybe another inventory: to the quarantine");
     }
 
     @Test
@@ -89,6 +92,7 @@ class CreativeCarryTest {
         this.player.inWorld(this.player.newLevel());
         this.putDownInB();
         assertFalse(this.givenBackInB());
+        assertEquals(0, this.player.count(this.bundle), "another world, maybe another inventory: to the quarantine");
     }
 
     @Test
@@ -96,6 +100,7 @@ class CreativeCarryTest {
         this.player.respawns();
         this.putDownInB();
         assertFalse(this.givenBackInB(), "a restored inventory would give the bundle a second time");
+        assertEquals(0, this.player.count(this.bundle), "dead, the inventory was dropped or kept as at the death: to the quarantine");
     }
 
     @Test
@@ -103,6 +108,8 @@ class CreativeCarryTest {
         this.player.closesInventory();
         this.putDownInB();
         assertFalse(this.givenBackInB());
+        assertTrue(ItemStack.matches(this.bundle, this.player.in(SLOT_A)), "rescued in the first free slot at the close, not forgotten");
+        assertEquals(1, this.player.count(this.bundle));
     }
 
     // ---- L2: the keys of the item of the server are the keys that came and the keys left out, no others -------------

@@ -97,19 +97,21 @@ index bca3065048bab5a6a6400f6391c0076b15771787..a6a61008b77aefa457ff1b8ede352ec8
          return new DataComponentPatch.Builder();
      }
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index db3e2ef4f5b2c889140ec3871fd0973ee41bdd9c..b58c3f3249118f600965f6d54a11d4b537279203 100644
+index db3e2ef4f5b2c889140ec3871fd0973ee41bdd9c..62d741ce24c10f18945c6eef113499df912e76d7 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
-@@ -2445,6 +2445,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -2441,6 +2441,9 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+     public org.bukkit.event.player.@Nullable PlayerGameModeChangeEvent setGameMode(final GameType mode, org.bukkit.event.player.PlayerGameModeChangeEvent.Cause cause, net.kyori.adventure.text.@Nullable Component message) {
+         boolean wasSpectator = this.isSpectator();
++        // BTCCore - 7.12 Q1C: out of creative and back, an item taken before is not given back; rescued in the inventory of this mode, before
++        // the event, whose listeners may swap the inventory for the one of the new mode
++        if (this.connection != null && this.gameMode.getGameModeForPlayer() != mode) this.connection.forgetCreativeCarry(dev.btc.core.security.item.CreativeCarry.Release.MODE_CHANGED);
+         org.bukkit.event.player.PlayerGameModeChangeEvent event = this.gameMode.changeGameModeForPlayer(mode, cause, message);
          if (event == null) return null;
          if (event.isCancelled()) return event; // need to return the event for the cancel message
-         // Paper end - Expand PlayerGameModeChangeEvent
-+        this.connection.forgetCreativeCarry(); // BTCCore - 7.12 Q1C: out of creative and back, an item taken before is not given back
-         this.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.CHANGE_GAME_MODE, mode.getId()));
-         if (mode == GameType.SPECTATOR) {
-             this.removeEntitiesOnShoulder();
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..cfd84877b4502a8d5d6bd25b74aa4127f1202969 100644
+index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..8cd800f32d0e04e813ab4d8f9db6c2e3d990825c 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -274,6 +274,8 @@ public class ServerGamePacketListenerImpl
@@ -129,25 +131,35 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..cfd84877b4502a8d5d6bd25b74aa4127
      }
  
      private boolean tickPlayer() {
-@@ -3152,6 +3155,7 @@ public class ServerGamePacketListenerImpl
+@@ -2393,6 +2396,7 @@ public class ServerGamePacketListenerImpl
+     @Override
+     public void onDisconnect(final DisconnectionDetails details) {
+         LOGGER.info("{} lost connection: {}", this.player.getPlainTextName(), details.reason().getString());
++        this.forgetCreativeCarry(dev.btc.core.security.item.CreativeCarry.Release.DISCONNECTED); // BTCCore - 7.12 Q1C: back in the inventory before it is saved
+         // Paper start - Fix kick event leave message not being sent
+         if (!this.waitingForSwitchToConfig) this.removePlayerFromWorld(details); // Paper - Don't remove player twice when disconnected during config switch
+         // Paper end - Fix kick event leave message not being sent
+@@ -3152,6 +3156,9 @@ public class ServerGamePacketListenerImpl
          ServerboundClientCommandPacket.Action action = packet.getAction();
          switch (action) {
              case PERFORM_RESPAWN:
-+                this.forgetCreativeCarry(); // BTCCore - 7.12 Q1C: the same ServerPlayer lives on, a restored inventory must not get an item back a second time
++                // BTCCore - 7.12 Q1C: the item taken out of a slot is not given back after a respawn; dead, its inventory was dropped or kept as at the death
++                this.forgetCreativeCarry(!this.player.wonGame && this.player.getHealth() <= 0.0F
++                    ? dev.btc.core.security.item.CreativeCarry.Release.DIED : dev.btc.core.security.item.CreativeCarry.Release.CLOSED);
                  if (this.player.wonGame) {
                      this.player.wonGame = false;
                      this.player = this.server.getPlayerList().respawn(this.player, true, Entity.RemovalReason.CHANGED_DIMENSION, RespawnReason.END_PORTAL); // CraftBukkit
-@@ -3203,6 +3207,9 @@ public class ServerGamePacketListenerImpl
+@@ -3203,6 +3210,9 @@ public class ServerGamePacketListenerImpl
      public void handleContainerClose(ServerboundContainerClosePacket packet, org.bukkit.event.inventory.InventoryCloseEvent.Reason reason) {
          // Paper end - Inventory close reason
          PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
 +        if (packet.getContainerId() == 0) {
-+            this.forgetCreativeCarry(); // BTCCore - 7.12 Q1C: the move of a creative item ends with its inventory
++            this.forgetCreativeCarry(dev.btc.core.security.item.CreativeCarry.Release.CLOSED); // BTCCore - 7.12 Q1C: the move of a creative item ends with its inventory
 +        }
          // BTC-CORE start - Sentinel integrity seam
          if (reason == org.bukkit.event.inventory.InventoryCloseEvent.Reason.PLAYER) { // the client's own close: the id it names and the one closed below
              dev.btc.core.integrity.SentinelHooks.containerClose(this.player.getUUID(), packet.getContainerId(), this.player.containerMenu.containerId);
-@@ -3655,8 +3662,54 @@ public class ServerGamePacketListenerImpl
+@@ -3655,8 +3665,69 @@ public class ServerGamePacketListenerImpl
              }
  
              boolean validSlot = packet.slotNum() >= 1 && packet.slotNum() <= 45;
@@ -186,9 +198,24 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..cfd84877b4502a8d5d6bd25b74aa4127
 +                // the throw, the server keeps its item there and shows it again. Not taken up: closed, the memory would have lost it.
 +                dev.btc.core.security.item.CreativeCarry.CancelledThrow cancelled = this.creativeCarry().cancelledThrowBefore(held, this.tickCount, this.player.level(), this.player.gameMode());
 +                if (cancelled != null) {
++                    // the copy of the client the cancel put back stands for this item: moved, not copied. Where it was seen to fall, else the
++                    // exact skeleton in any slot; Paper sends that slot itself (CraftInventoryPlayer#setItem), not through the remote slots,
++                    // so the client is shown it emptied explicitly.
 +                    int back = cancelled.returnedSlot();
-+                    if (back >= 1 && back <= 45 && back != packet.slotNum() && this.player.inventoryMenu.getSlot(back).getItem() == cancelled.returned()) {
-+                        this.player.inventoryMenu.getSlot(back).setByPlayer(ItemStack.EMPTY); // the copy of the client the cancel put back stands for this item: moved, not copied
++                    if (back < 1 || back > 45 || back == packet.slotNum() || this.player.inventoryMenu.getSlot(back).getItem() != cancelled.returned()) {
++                        back = -1;
++                        for (int slot = 1; cancelled.copyPutBack() && slot <= 45 && back < 0; slot++) {
++                            if (slot != packet.slotNum() && ItemStack.matches(this.player.inventoryMenu.getSlot(slot).getItem(), cancelled.skeleton())) {
++                                back = slot;
++                            }
++                        }
++                    }
++                    if (back >= 0) {
++                        this.player.inventoryMenu.getSlot(back).setByPlayer(ItemStack.EMPTY);
++                        this.player.inventoryMenu.setRemoteSlot(back, ItemStack.EMPTY);
++                        this.resendCreativeSlot(back, false);
++                    } else if (cancelled.copyPutBack()) {
++                        this.warnCreativeKept("found no copy of the {} the cancelled throw put back for slot {} of {}: merged into a stack, it is left", held, packet.slotNum());
 +                    }
 +                    this.warnCreativeKept("kept the {} in slot {} of {}: its throw did not happen, the item stays where it was", held, packet.slotNum());
 +                    this.resendCreativeSlot(packet.slotNum(), false);
@@ -203,7 +230,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..cfd84877b4502a8d5d6bd25b74aa4127
              if (sanitizedItem != itemStack) {
                  long now = Util.getMillis();
                  if (now - this.lastClampedCreativeStackWarning >= 1000L) { // rate limit: a client can send this every tick
-@@ -3705,33 +3758,203 @@ public class ServerGamePacketListenerImpl
+@@ -3705,33 +3776,248 @@ public class ServerGamePacketListenerImpl
              }
              // CraftBukkit end
              if (validSlot && validData) {
@@ -272,14 +299,14 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..cfd84877b4502a8d5d6bd25b74aa4127
 +                    } else if (skeleton) {
 +                        // BTCCore - 7.12 Q1C: a plugin cancelled the drop (a confirmation asked first): the slot emptied just after keeps its item
 +                        int back = this.creativeSlotPutBack(before, itemStack);
-+                        this.creativeCarry().throwCancelled(packet.itemStack(), back, back >= 0 ? this.player.inventoryMenu.getSlot(back).getItem() : null,
++                        this.creativeCarry().throwCancelled(packet.itemStack(), true, back, back >= 0 ? this.player.inventoryMenu.getSlot(back).getItem() : null,
 +                            this.tickCount, this.player.level(), this.player.gameMode());
 +                    }
                  } else {
                      LOGGER.warn("Player {} was dropping items too fast in creative mode, ignoring.", this.player.getPlainTextName());
 +                    if (!carriedBack && !packet.itemStack().componentsStrippedDuringDecode().isEmpty()) {
 +                        // BTCCore - 7.12 Q1C: the throw held back, the slot emptied just after keeps its item
-+                        this.creativeCarry().throwCancelled(packet.itemStack(), -1, null, this.tickCount, this.player.level(), this.player.gameMode());
++                        this.creativeCarry().throwCancelled(packet.itemStack(), false, -1, null, this.tickCount, this.player.level(), this.player.gameMode());
 +                    }
                  }
              }
@@ -304,7 +331,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..cfd84877b4502a8d5d6bd25b74aa4127
 +    // BTCCore start - 7.12 Q1C
 +    private dev.btc.core.security.item.CreativeCarry creativeCarry() {
 +        if (this.creativeCarry == null) {
-+            this.creativeCarry = new dev.btc.core.security.item.CreativeCarry();
++            this.creativeCarry = new dev.btc.core.security.item.CreativeCarry(this::rescueCreativeItem);
 +        }
 +        return this.creativeCarry;
 +    }
@@ -342,6 +369,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..cfd84877b4502a8d5d6bd25b74aa4127
 +        if (carry == null) {
 +            return;
 +        }
++        carry.expire(this.tickCount, this.player.level(), this.player.gameMode()); // the age is kept without a packet: the item is rescued, not forgotten
 +        int slot;
 +        while ((slot = carry.nextResend(this.tickCount)) >= 0 && carry.mayResend(this.tickCount)) {
 +            this.sendCreativeSlot(slot);
@@ -395,11 +423,55 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..cfd84877b4502a8d5d6bd25b74aa4127
 +        return -1;
 +    }
 +
-+    // A death, a change of game mode or the inventory closed: the item a creative packet took out of a slot is not given back any more
-+    public void forgetCreativeCarry() {
++    // A death, a change of game mode, the inventory closed or the connection ended: the item a creative packet took out of a slot is not
++    // given back any more, it is rescued (rescueCreativeItem)
++    public void forgetCreativeCarry(final dev.btc.core.security.item.CreativeCarry.Release why) {
 +        if (this.creativeCarry != null) {
-+            this.creativeCarry.forget();
++            this.creativeCarry.forget(why);
 +        }
++    }
++
++    // 7.12 Q1C: an item of the server taken out of a slot that leaves the memory without being given back is held nowhere else - the
++    // client only had a copy without what it could not send - so it is never forgotten. Into the first free slot of the inventory, shown
++    // within the budget; out of the inventory it came from (a death, another world or mode, whose inventory a plugin may have swapped)
++    // or with no free slot, into the 7.12 quarantine. An item the client could send whole may come back once (the creative trash): it is
++    // creative, and such an item the client may make at will anyway.
++    private void rescueCreativeItem(final ItemStack item, final dev.btc.core.security.item.CreativeCarry.Release why) {
++        boolean sameInventory = why != dev.btc.core.security.item.CreativeCarry.Release.DIED
++            && why != dev.btc.core.security.item.CreativeCarry.Release.CONTEXT_CHANGED && !this.player.isDeadOrDying();
++        int free = sameInventory ? this.creativeFreeSlot() : -1;
++        if (free >= 0) {
++            this.player.inventoryMenu.getSlot(free).setByPlayer(item);
++            LOGGER.info("Creative inventory: put the {} of {}, let go without being put down ({}), in the free slot {}",
++                item.typeHolder().getRegisteredName(), this.player.getScoreboardName(), why, free);
++            if (why != dev.btc.core.security.item.CreativeCarry.Release.DISCONNECTED) {
++                this.resendCreativeSlot(free, false);
++            }
++            return;
++        }
++        String itemId = item.typeHolder().getRegisteredName();
++        LOGGER.warn("Creative inventory: the {} of {}, let go without being put down ({}), has no slot to go back to: written to the quarantine {}",
++            itemId, this.player.getScoreboardName(), why, dev.btc.core.security.item.ItemQuarantine.directory().toAbsolutePath());
++        net.minecraft.core.RegistryAccess registries = this.player.registryAccess();
++        dev.btc.core.security.item.ItemQuarantine.quarantineItem(item, itemId, String.valueOf(this.player.getScoreboardName()) + " " + this.player.getUUID(),
++            "creative item let go without being put down: " + why, () -> registries == null ? String.valueOf(item)
++                : ItemStack.CODEC.encodeStart(registries.createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE), item)
++                    .result().map(String::valueOf).orElse("<the persistent codec cannot write it>"));
++    }
++
++    // The first empty slot of the inventory in the order of Inventory#add: the hotbar, then the main inventory (menu slots 36..44, 9..35)
++    private int creativeFreeSlot() {
++        for (int slot = 36; slot <= 44; slot++) {
++            if (this.player.inventoryMenu.getSlot(slot).getItem().isEmpty()) {
++                return slot;
++            }
++        }
++        for (int slot = 9; slot <= 35; slot++) {
++            if (this.player.inventoryMenu.getSlot(slot).getItem().isEmpty()) {
++                return slot;
++            }
++        }
++        return -1;
 +    }
 +
 +    // one line a second at most, a creative client sends its slots back every time it opens its inventory

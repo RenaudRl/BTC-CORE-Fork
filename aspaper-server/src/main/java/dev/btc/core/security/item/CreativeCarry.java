@@ -10,8 +10,11 @@ import org.jspecify.annotations.Nullable;
  * 7.12 Q1C: what the creative handler of one connection remembers. The creative cursor is on the client: taking an item up
  * empties its slot, putting it down sends it again, and an item over the bytes a client may send comes back without what it
  * could not send. The last item a creative packet took out of a slot is remembered, with the tick, the world and the game
- * mode of the taking, and given back only in the same world and mode, within {@link #MAX_AGE_TICKS}: a death, a change of
- * world or of mode, or the inventory closed forgets it, so a restored or rolled back item is not given a second time. The client
+ * mode of the taking, and given back only in the same world and mode, within {@link #MAX_AGE_TICKS}. The server holds it
+ * nowhere else: when it leaves the memory without being given back (a death, a change of world or of mode, the inventory
+ * closed, the age, the connection ended, another item taken), it goes to the {@link Rescue}, never forgotten. The order of the
+ * packets a client sends after a cancelled throw, an echo or a resend (a slot emptied twice) is not modelled further: the rescue
+ * is the net under them. The client
  * sends the slots of one click by increasing index: a move to a lower slot puts the item down before it takes it out, so the
  * put down of a skeleton waits {@link #PENDING_PUT_MAX_AGE_TICKS} for the item of the server to come out of another slot.
  * Used on the thread of the player only (the packets of its connection).
@@ -28,6 +31,39 @@ public final class CreativeCarry {
      */
     public static final int PENDING_PUT_MAX_AGE_TICKS = 1;
 
+    /** Why an item taken out of a slot leaves the memory without being given back. */
+    public enum Release {
+        /** Another item was taken out of a slot. */
+        REPLACED,
+        /** Not put down within {@link #MAX_AGE_TICKS}. */
+        EXPIRED,
+        /** The inventory was closed. */
+        CLOSED,
+        /** The game mode is about to change. */
+        MODE_CHANGED,
+        /** The connection ends. */
+        DISCONNECTED,
+        /** The player is in another world or mode than at the taking: its inventory may not be the one the item came from. */
+        CONTEXT_CHANGED,
+        /** The player died: its inventory was dropped or kept as at the death. */
+        DIED
+    }
+
+    /**
+     * Where an item taken out of a slot goes when it leaves the memory without being given back: the server holds it nowhere else
+     * (the client only ever had a copy without what it could not send), so it is never forgotten.
+     */
+    @FunctionalInterface
+    public interface Rescue {
+        void rescue(ItemStack item, Release why);
+    }
+
+    private final Rescue rescue;
+
+    public CreativeCarry(final Rescue rescue) {
+        this.rescue = Objects.requireNonNull(rescue, "rescue");
+    }
+
     private @Nullable ItemStack taken;
     private int takenFrom = -1;
     private int takenTick;
@@ -36,9 +72,10 @@ public final class CreativeCarry {
 
     /**
      * {@code item} was taken out of slot {@code from} by a creative packet at {@code tick}, in {@code level}, in game mode
-     * {@code mode}.
+     * {@code mode}. An item still waiting is rescued first ({@link Release#REPLACED}).
      */
     public void take(final ItemStack item, final int from, final int tick, final Object level, final @Nullable Object mode) {
+        this.release(Release.REPLACED);
         this.taken = item;
         this.takenFrom = from;
         this.takenTick = tick;
@@ -48,15 +85,33 @@ public final class CreativeCarry {
 
     /** The item waiting to be put down, if it was taken in the same world and mode no more than {@link #MAX_AGE_TICKS} ago. */
     public @Nullable ItemStack carried(final int tick, final Object level, final @Nullable Object mode) {
+        this.expire(tick, level, mode);
+        return this.taken;
+    }
+
+    /**
+     * Rescues the item waiting to be put down if it is older than {@link #MAX_AGE_TICKS} at {@code tick}, or was taken in
+     * another world or mode. Called on every tick of the connection, so the age is kept without a packet.
+     */
+    public void expire(final int tick, final Object level, final @Nullable Object mode) {
         if (this.taken == null) {
-            return null;
+            return;
         }
         final int age = tick - this.takenTick;
-        if (age < 0 || age > MAX_AGE_TICKS || this.takenLevel == null || this.takenLevel.get() != level || !Objects.equals(this.takenMode, mode)) {
-            this.putDown();
-            return null;
+        if (this.takenLevel == null || this.takenLevel.get() != level || !Objects.equals(this.takenMode, mode)) {
+            this.release(Release.CONTEXT_CHANGED);
+        } else if (age < 0 || age > MAX_AGE_TICKS) {
+            this.release(Release.EXPIRED);
         }
-        return this.taken;
+    }
+
+    /** The item waiting to be put down leaves the memory without being given back: it is rescued, once. */
+    private void release(final Release why) {
+        final ItemStack item = this.taken;
+        this.putDown();
+        if (item != null && !item.isEmpty()) {
+            this.rescue.rescue(item, why);
+        }
     }
 
     /**
@@ -76,9 +131,12 @@ public final class CreativeCarry {
         this.takenMode = null;
     }
 
-    /** A death, a respawn or the inventory closed: nothing waits any more. */
-    public void forget() {
-        this.putDown();
+    /**
+     * A death, a respawn, a change of mode, the inventory closed or the connection ended: nothing waits any more, and the item
+     * waiting to be put down is rescued ({@code why}), never forgotten.
+     */
+    public void forget(final Release why) {
+        this.release(why);
         this.pendingDone();
         this.throwDone();
         this.cancelledThrowDone();
@@ -140,9 +198,14 @@ public final class CreativeCarry {
 
     // ---- a throw that did not happen (a plugin cancelled the drop, or the limiter of drops held it back) -------------------
 
-    /** What the throw that did not happen gave back to the inventory: the slot ({@code -1}: nothing) and the item put there. */
-    public record CancelledThrow(int returnedSlot, @Nullable ItemStack returned) {
+    /**
+     * What the throw that did not happen gave back to the inventory: the slot ({@code -1}: nothing seen) and the item put there,
+     * and the skeleton thrown, of which that item is a copy.
+     */
+    public record CancelledThrow(int returnedSlot, @Nullable ItemStack returned, ItemStack skeleton, boolean copyPutBack) {
     }
+
+    private boolean cancelledCopyPutBack;
 
     private @Nullable ItemStack cancelledSkeleton;
     private int cancelledReturnedSlot = -1;
@@ -154,12 +217,14 @@ public final class CreativeCarry {
     /**
      * The throw of {@code skeleton}, an item that came without what it could not send, did not happen: a plugin cancelled the
      * drop (Paper then put a copy of it in slot {@code returnedSlot}, as {@code returned}; -1 when nowhere), or the limiter of
-     * drops held it back. Q on a slot sends the throw first, then the slot emptied: if the item of the server the skeleton
-     * stands for comes out of a slot within {@link #PENDING_PUT_MAX_AGE_TICKS}, it stays there.
+     * drops held it back ({@code copyPutBack} false: nothing was put back). Q on a slot sends the throw first, then the slot
+     * emptied: if the item of the server the skeleton stands for comes out of a slot within {@link #PENDING_PUT_MAX_AGE_TICKS},
+     * it stays there.
      */
-    public void throwCancelled(final ItemStack skeleton, final int returnedSlot, final @Nullable ItemStack returned, final int tick,
-                               final Object level, final @Nullable Object mode) {
+    public void throwCancelled(final ItemStack skeleton, final boolean copyPutBack, final int returnedSlot, final @Nullable ItemStack returned,
+                               final int tick, final Object level, final @Nullable Object mode) {
         this.cancelledSkeleton = skeleton;
+        this.cancelledCopyPutBack = copyPutBack;
         this.cancelledReturnedSlot = returned == null ? -1 : returnedSlot;
         this.cancelledReturned = returned;
         this.cancelledTick = tick;
@@ -186,7 +251,7 @@ public final class CreativeCarry {
         if (!CreativeSlotGuard.sameButForWhatWasLeftOut(skeleton, takenOut)) {
             return null;
         }
-        final CancelledThrow cancelled = new CancelledThrow(this.cancelledReturnedSlot, this.cancelledReturned);
+        final CancelledThrow cancelled = new CancelledThrow(this.cancelledReturnedSlot, this.cancelledReturned, skeleton, this.cancelledCopyPutBack);
         this.cancelledThrowDone();
         return cancelled;
     }
@@ -194,6 +259,7 @@ public final class CreativeCarry {
     /** The throw that did not happen is settled, or will never be. */
     public void cancelledThrowDone() {
         this.cancelledSkeleton = null;
+        this.cancelledCopyPutBack = false;
         this.cancelledReturnedSlot = -1;
         this.cancelledReturned = null;
         this.cancelledLevel = null;
