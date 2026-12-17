@@ -67,20 +67,50 @@ public final class CreativeCarry {
     /** Items let go that could not be given back yet; the server holds them nowhere else, so they wait here, never dropped. */
     private final java.util.ArrayDeque<Waiting> waiting = new java.util.ArrayDeque<>();
 
-    private record Waiting(ItemStack item, Release why) {
+    /**
+     * An item that waits, with the world (weakly), the game mode and the death generation of its taking: given back in a slot
+     * only in that same context, else it goes to the quarantine only ({@link Release#CONTEXT_CHANGED}), never to the inventory
+     * of another mode, world or life.
+     */
+    private record Waiting(ItemStack item, Release why, @Nullable WeakReference<Object> level, @Nullable Object mode, int generation) {
+
+        private boolean takenIn(final Object currentLevel, final @Nullable Object currentMode, final int currentGeneration) {
+            return this.level != null && this.level.get() == currentLevel && Objects.equals(this.mode, currentMode) && this.generation == currentGeneration;
+        }
+
+        private Waiting contextChanged() {
+            return this.why == Release.CONTEXT_CHANGED ? this : new Waiting(this.item, Release.CONTEXT_CHANGED, this.level, this.mode, this.generation);
+        }
     }
+
+    /** Counts the deaths: an item taken before a death is never given back in a slot after it. */
+    private int deathGeneration;
 
     public CreativeCarry(final Rescue rescue) {
         this.rescue = Objects.requireNonNull(rescue, "rescue");
     }
 
-    /** Tries again to give back the items that wait (every tick of the connection; {@code last}: the connection ends). */
-    public void retryWaiting(final boolean last) {
+    /**
+     * Tries again to give back the items that wait (every tick of the connection; {@code last}: the connection ends), the player
+     * being in {@code level} and game mode {@code mode} now: an item taken in another context goes to the quarantine only.
+     */
+    public void retryWaiting(final Object level, final @Nullable Object mode, final boolean last) {
         for (int left = this.waiting.size(); left > 0; left--) {
-            final Waiting next = this.waiting.poll();
+            Waiting next = this.waiting.poll();
+            if (!next.takenIn(level, mode, this.deathGeneration)) {
+                next = next.contextChanged();
+            }
             if (!this.rescue.rescue(next.item(), next.why(), true, last)) {
                 this.waiting.add(next);
             }
+        }
+    }
+
+    // The items that wait out of the context they were taken in go to the quarantine only, whatever comes after
+    private void markWaitingContextChanged(final @Nullable Object level, final @Nullable Object mode, final boolean all) {
+        for (int left = this.waiting.size(); left > 0; left--) {
+            final Waiting next = this.waiting.poll();
+            this.waiting.add(all || !next.takenIn(level, mode, this.deathGeneration) ? next.contextChanged() : next);
         }
     }
 
@@ -152,6 +182,7 @@ public final class CreativeCarry {
      * another world or mode. Called on every tick of the connection, so the age is kept without a packet.
      */
     public void expire(final int tick, final Object level, final @Nullable Object mode) {
+        this.markWaitingContextChanged(level, mode, false);
         if (this.taken == null) {
             return;
         }
@@ -166,9 +197,11 @@ public final class CreativeCarry {
     /** The item waiting to be put down leaves the memory without being given back: it is rescued, once. */
     private void release(final Release why) {
         final ItemStack item = this.taken;
+        final WeakReference<Object> level = this.takenLevel;
+        final Object mode = this.takenMode;
         this.putDown();
         if (item != null && !item.isEmpty() && !this.rescue.rescue(item, why, false, why == Release.DISCONNECTED)) {
-            this.waiting.add(new Waiting(item, why));
+            this.waiting.add(new Waiting(item, why, level, mode, this.deathGeneration));
         }
     }
 
@@ -191,12 +224,19 @@ public final class CreativeCarry {
 
     /**
      * A death, a respawn, a change of mode, the inventory closed or the connection ended: nothing waits any more, and the item
-     * waiting to be put down is rescued ({@code why}), never forgotten.
+     * waiting to be put down is rescued ({@code why}), never forgotten. The player is in {@code level} and game mode
+     * {@code mode} now. After a change of mode or a death, what waits goes to the quarantine only.
      */
-    public void forget(final Release why) {
+    public void forget(final Release why, final Object level, final @Nullable Object mode) {
         this.release(why);
+        if (why == Release.MODE_CHANGED || why == Release.DIED) {
+            this.markWaitingContextChanged(level, mode, true);
+        }
+        if (why == Release.DIED) {
+            this.deathGeneration++;
+        }
         if (why == Release.DISCONNECTED) {
-            this.retryWaiting(true);
+            this.retryWaiting(level, mode, true);
         }
         this.pendingDone();
         this.throwDone();

@@ -443,6 +443,32 @@ class CreativeEchoTest {
     }
 
     @Test
+    void an_item_waiting_in_memory_is_not_given_back_in_a_slot_after_a_change_of_mode() throws Exception {
+        final String marker = "m" + Long.toString(System.nanoTime(), 36);
+        final ItemStack heavy = heavyStone(marker);
+        final CreativeInventory player = new CreativeInventory();
+        player.put(SLOT_B, heavy);
+        for (int slot = 9; slot <= 44; slot++) {
+            if (slot != SLOT_B) {
+                player.put(slot, new ItemStack(Items.STONE));
+            }
+        }
+        dev.btc.core.config.BTCCoreConfig.itemComponentsQuarantineMaxMib = 0;
+        player.sends(SLOT_B, ItemStack.EMPTY); // taken up
+        player.sends(SLOT_B, ClientWire.receivedInCreative(new ItemStack(Items.DIRT))); // the inventory is full
+        player.closesInventory(); // no slot, no room: it waits in memory
+        assertEquals(0, player.count(heavy));
+
+        dev.btc.core.config.BTCCoreConfig.itemComponentsQuarantineMaxMib = 1_000_000;
+        player.inMode(net.minecraft.world.level.GameType.SURVIVAL); // out of creative (a plugin may swap the inventory)
+        player.put(SLOT_C, ItemStack.EMPTY); // a slot frees up in survival
+        player.endsTick();
+
+        assertEquals(0, player.count(heavy), "an item of creative is not given back in a slot in survival");
+        assertEquals(1, quarantinedWith(marker), "it goes to the quarantine");
+    }
+
+    @Test
     void an_item_taken_up_and_not_put_down_is_put_back_in_the_inventory_after_its_age() throws ReflectiveOperationException {
         final ItemStack bundle = serverBundle("x");
         final CreativeInventory player = new CreativeInventory();

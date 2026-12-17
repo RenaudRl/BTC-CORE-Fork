@@ -173,7 +173,7 @@ index db3e2ef4f5b2c889140ec3871fd0973ee41bdd9c..62d741ce24c10f18945c6eef113499df
          if (event == null) return null;
          if (event.isCancelled()) return event; // need to return the event for the cancel message
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..4d949d6773bc3ec8befb159537668d65125e448d 100644
+index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..40a68e655e68f5eff3caff1e8fca32320d2613e1 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -274,6 +274,9 @@ public class ServerGamePacketListenerImpl
@@ -436,7 +436,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..4d949d6773bc3ec8befb159537668d65
 +            return;
 +        }
 +        carry.expire(this.tickCount, this.player.level(), this.player.gameMode()); // the age is kept without a packet: the item is rescued, not forgotten
-+        carry.retryWaiting(false); // the items that could not be given back yet: a slot may be free now
++        carry.retryWaiting(this.player.level(), this.player.gameMode(), false); // the items that could not be given back yet: a slot may be free now
 +        int slot;
 +        while ((slot = carry.nextResend(this.tickCount)) >= 0 && carry.mayResend(this.tickCount)) {
 +            this.sendCreativeSlot(slot);
@@ -494,7 +494,7 @@ index 7bc8011c9e508b7e8f3168af685eec6a3b145b06..4d949d6773bc3ec8befb159537668d65
 +    // given back any more, it is rescued (rescueCreativeItem)
 +    public void forgetCreativeCarry(final dev.btc.core.security.item.CreativeCarry.Release why) {
 +        if (this.creativeCarry != null) {
-+            this.creativeCarry.forget(why);
++            this.creativeCarry.forget(why, this.player.level(), this.player.gameMode());
 +            if (why == dev.btc.core.security.item.CreativeCarry.Release.DISCONNECTED) {
 +                for (ItemStack lost : this.creativeCarry.waitingItems()) { // no slot and the quarantine refused it (full): only the log is left
 +                    LOGGER.error("Creative inventory: the {} of {} could not be put back nor written to the quarantine before the disconnection: {}",
